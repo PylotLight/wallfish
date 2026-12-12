@@ -59,6 +59,7 @@ minimal-OS recipe for the Radxa Zero 3W.
 - [Architecture & tech stack](docs/architecture.md) — components, protocols, modes, deployment shapes
 - [Design](docs/design.md) — glass UI principles, modes/pages, interaction rules
 - [Hardware & products](docs/hardware.md) — SBC/display shortlists, power, enclosure, buying checks
+- [Surface Book 1 test rig](docs/surface-book-test-rig.md) — interim touch/Electron test device: distro choice, install path, quirks
 - [Roadmap](docs/roadmap.md) — phases with exit criteria
 - [Features](docs/features.md) — catalogue: implemented, demo, planned, backlog
 - [Decisions](docs/decisions/) — ADRs for the load-bearing choices

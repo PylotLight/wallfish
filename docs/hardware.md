@@ -50,6 +50,16 @@ via HDMI from the SBC. Sizes above 43″ touch get impractical to reach.
 Rules of thumb: power scales with panel *area* and brightness; standby
 <0.5 W on decent panels; over-specifying nits roughly doubles cost forever.
 
+## Interim test rig: Surface Book 1
+
+The user's Surface Book 1 (13.5" 3000×2000 touch, detachable clipboard) is
+the pre-hardware test device for touch/scaling/Electron behaviour.
+Recommended install: Ubuntu 24.04 LTS + linux-surface packages + iptsd,
+nouveau blacklisted, then GNOME smoke test → Cage+Electron.
+Full path, quirks (EC detach lock, dGPU freeze on kernel 7.3.6, IPTS
+touch regressions on 7.0.x, no S0ix) and rollback:
+[surface-book-test-rig.md](surface-book-test-rig.md).
+
 ## Already owned / in use
 
 - **LIFX Living Room** — serial `d073d53bbc60`, 192.168.1.67 (DHCP; the
