@@ -58,7 +58,9 @@ Recommended install: Fedora Workstation 45 + linux-surface packages
 **pinned to kernel 7.3.4-1** (all repos now serve 7.3.6, which freezes
 SB1 dGPU on nouveau probe) + iptsd + nouveau blacklisted, then GNOME
 smoke test → Cage+Electron. (Ubuntu was the first recommendation and was
-rejected by the user; Debian 13 and NixOS-longterm are documented runners-up.)
+rejected by the user; Debian 13 and NixOS-longterm are documented runners-up.
+Omarchy 4.6.1 is also viable — stock kernel has no IPTS touch, so it needs
+the linux-surface kernel + iptsd added post-install; see the rig doc.)
 Full path, quirks (EC detach lock, dGPU freeze on kernel 7.3.6, IPTS
 touch regressions on 7.0.x, no S0ix) and rollback:
 [surface-book-test-rig.md](surface-book-test-rig.md).

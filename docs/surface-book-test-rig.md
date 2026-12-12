@@ -37,6 +37,53 @@ taste:
 | NixOS | nixos-hardware `microsoft/surface/common` (+ `surface-pro-intel` used for SB1 in reports); kernel `longterm` tracks LTS | Declarative LTS pin elegantly avoids 7.x regressions; touch+pen proven on SB1 (Jun 2026 write-up). Costs: first kernel build ~hours, Secure Boot via lanzaboote is extra work. Great *appliance-OS* candidate later. |
 | Arch / EndeavourOS | Official Arch repo + AUR `libwacom-surface`, `linux-firmware-marvell` | Works (KDE installs documented) but rolling kernel = first to hit regressions. Skip for this rig. |
 
+## Omarchy alternative (viable, with a mandatory kernel swap)
+
+Latest Omarchy (4.6.1, Dec 2026, `linux-omarchy` 7.3.6, Hyprland) **can**
+work as the rig — people run it on Surface Book 1 today — but the stock
+install has **no touchscreen**: mainline has no IPTS driver, and the
+SB1/SB2-class touch controller needs the linux-surface kernel + `iptsd`
+(SB2 verified, Omarchy issue #9484; Omarchy's own Surface support installs
+only `linux-firmware-marvell`). An opt-in installer step exists as an open
+PR (#7857), so do it manually after install:
+
+1. **USB:** `omarchy-4.6.1-x86.iso` (SHA256 on the release page). Turn
+   **Secure Boot off to boot the stick** (Omarchy's own guidance; set it up
+   afterwards only if you stay on the stock kernel — see pinning note).
+   Pressing `Space` on the installer welcome screen boots a live desktop
+   to sanity-check Wi-Fi/display first (touch will *not* work there).
+2. **Dual-boot:** shrink Windows ≥50 GB, BitLocker fully off, choose the
+   installer's **free-space install**. Note Omarchy is **always LUKS
+   encrypted** — and the built-in keyboard may not answer at the LUKS
+   prompt on some Surfaces, so unlock docked (or keep a USB keyboard).
+   Detached-clipboard boots therefore want the dock attached for unlock.
+3. **Surface kernel (the mandatory step):** add the linux-surface Arch
+   repo (key from the wiki, `[linux-surface]` in `/etc/pacman.conf`), then
+   ```bash
+   sudo pacman -S linux-surface linux-surface-headers iptsd surface-ipts-firmware
+   echo "modprobe.blacklist=nouveau,nvidiafb" | sudo tee -a /etc/kernel/cmdline
+   # rebuild/reinstall the surface kernel so the UKI picks the cmdline up, then set it default:
+   loaderctl list   # find the linux-surface entry on systemd-boot
+   sudo loaderctl set-default <linux-surface-entry>
+   ```
+   Verify `uname -r` contains `surface` and touch works in Hyprland.
+4. **Pin it:** add `IgnorePkg = linux-surface linux-surface-headers` to
+   `/etc/pacman.conf` so `omarchy update` doesn't drag you onto a broken
+   kernel (7.3.6 nouveau freeze / possible IPTS regressions). Roll forward
+   deliberately by removing the ignore and updating one package at a time.
+5. **Secure Boot:** leave it **off** for the rig. Omarchy's SB setup signs
+   `linux-omarchy`; the surface kernel is signed by the linux-surface MOK.
+   Juggling both is possible but not worth it on a test machine.
+6. **Portal test:** Hyprland first — windowed Electron from a terminal,
+   then fullscreen autostart (`exec-once` + a window rule for Electron in
+   your Hyprland config; `monitor=eDP-1,3000x2000@60,auto,2` for 200%
+   scaling at 267 ppi). The Cage tty path from the appliance recipe later
+   still applies (install `cage`/`seatd`, run from a spare tty).
+
+Net: Omarchy trades Fedora's pinning ergonomics for rolling updates and a
+second-kernel boot dance — perfectly workable, just know touch only
+exists after step 3 and updates are manual-release territory.
+
 ## What works / what doesn't (SB1 + linux-surface)
 
 | Hardware | Status |
