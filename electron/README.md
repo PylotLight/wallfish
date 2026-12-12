@@ -52,6 +52,21 @@ plan a weekly Electron restart (timer below) to bound renderer growth.
 | `blankCommand` / `WALL_BLANK_CMD` | empty | Run when portal mode becomes `off` |
 | `unblankCommand` / `WALL_UNBLANK_CMD` | empty | Run when mode leaves `off` (and on touch) |
 | `pollMs` / `WALL_POLL_MS` | 2000 | Mode poll interval |
+| `dimCommand` / `WALL_DIM_CMD` | empty | Hardware brightness template, `{value}` = 5–100 (e.g. `ddcutil setvcp 10 {value}`); when unset the renderer CSS-dims instead |
+
+**Display control is split**: the *server* decides policy (mode off → blank;
+TV-on → `display_brightness_pct` from settings), the *shell* executes it
+locally. The server never needs to run on the panel for this — it only
+publishes state; Electron polls it and runs the local commands. Touch
+wakes instantly via the preload IPC bridge (unblank without a server
+round-trip). Per-environment commands:
+
+| Environment | Blank | Unblank | Dim |
+|---|---|---|---|
+| Cage/wlroots | `wlopm --off '*'` | `wlopm --on '*'` | `ddcutil setvcp 10 {value}` (needs DDC/CI + i2c perms) |
+| X11 | `xset dpms force off` | `xset dpms force on` | same ddcutil |
+| GNOME/Wayland | `gdbus call --session --dest org.gnome.ScreenSaver --object-path /org/gnome/ScreenSaver --method org.gnome.ScreenSaver.SetActive true` | `… SetActive false` | CSS fallback (Mutter has no wlopm/DDC path without ddcutil) |
+| Browser-only | — (page can only go black via off-mode CSS) | — | CSS filter |
 | `WALL_EMBEDDED_SERVER=1` | off | Also spawn the Bun portal server on this device |
 | `WALL_SERVER_TS` | `../portal/server.ts` | Path when embedded (source mode) |
 | `WALL_SERVER_BIN` | unset | Compiled portal binary path (takes precedence over TS source) |

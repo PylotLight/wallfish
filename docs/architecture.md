@@ -122,6 +122,27 @@ mic (panel/browser) ──audio──► portal /api/voice/transcribe
   12 GB). Current hardware (Radxa, Surface Book, cluster node) has no
   usable GPU for it — see roadmap phase 6.
 
+## Panel control (display power/brightness)
+
+Policy central, execution local — the portal server does **not** need to
+run on the panel device for display control:
+
+- Server computes `mode` and `display_brightness_pct` (100 normally,
+  `settings.tv.dim_pct` when TV autodim is enabled and the TV probe sees
+  the TV) and publishes them in `/api/state`.
+- The Electron shell polls state and executes device-local commands:
+  mode `off` → `blankCommand`, leaving off → `unblankCommand`,
+  brightness change → `dimCommand` template (DDC) if configured.
+  Touch wakes instantly via the preload IPC bridge (unblank in the main
+  process, no server round-trip).
+- Without a `dimCommand`, the renderer applies a CSS `brightness()` filter
+  as the dim fallback (the shell sets `window.__hwDim` to avoid double-dim
+  when hardware dimming is active).
+- Browser-only clients can CSS-dim/black-out but cannot DPMS-blank the
+  physical panel — that's the one display capability that needs the shell.
+
+Per-environment command examples are in `electron/README.md`.
+
 ## Configuration
 
 | File | Contents |

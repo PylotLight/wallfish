@@ -32,6 +32,7 @@ function loadConfig() {
     kiosk: process.env.WALL_KIOSK !== "0" && cfg.kiosk !== false,
     blankCommand: process.env.WALL_BLANK_CMD || cfg.blankCommand || "",
     unblankCommand: process.env.WALL_UNBLANK_CMD || cfg.unblankCommand || "",
+    dimCommand: process.env.WALL_DIM_CMD || cfg.dimCommand || "",
     pollMs: Number(process.env.WALL_POLL_MS || cfg.pollMs || 2000),
     embeddedServer: process.env.WALL_EMBEDDED_SERVER === "1",
     serverScript: process.env.WALL_SERVER_TS || path.join(__dirname, "..", "portal", "server.ts"),
@@ -50,6 +51,16 @@ let win = null;
 let serverChild = null;
 let lastMode = null;
 let blanked = false;
+
+let hwBrightness = 100;
+function applyHwBrightness(target) {
+  // Hardware dimming (DDC) when configured; the renderer CSS-fallbacks otherwise
+  // (it checks window.__hwDim to avoid double-dimming).
+  if (!CFG.dimCommand || target === hwBrightness) return;
+  hwBrightness = target;
+  runCmd(CFG.dimCommand.replaceAll("{value}", String(target)), "dim");
+  try { win?.webContents.executeJavaScript("window.__hwDim = true").catch(() => {}); } catch {}
+}
 
 function runCmd(cmd, label) {
   if (!cmd) return;
@@ -121,6 +132,7 @@ function startModePoll() {
       if (r.ok) {
         const s = await r.json();
         if (s && typeof s.mode === "string") applyMode(s.mode);
+        if (s && typeof s.display_brightness_pct === "number") applyHwBrightness(s.display_brightness_pct);
       }
     } catch { /* portal briefly down; load watchdog handles the UI side */ }
   };

@@ -107,7 +107,7 @@ interface Settings {
   apps_enabled: Record<string, boolean>;
   voice: { whisper_base_url: string; tts_base_url: string; tts_voice: string; ollama_base_url: string; ollama_model: string; wake_word: string };
   chat: { telegram_bot_token: string; telegram_chat_id: string; discord_webhook_url: string; discord_bot_token: string; discord_channel_id: string };
-  tv: { enabled: boolean; ip: string; mac: string; port: number };
+  tv: { enabled: boolean; ip: string; mac: string; port: number; dim_pct: number };
   update: { manifest_url: string };
   art_online: { enabled: boolean; providers: string[]; queries: { wikimedia: string; wallhaven: string; openverse: string; unsplash: string; pexels: string; pixabay: string };
                 api_keys: { unsplash: string; pexels: string; pixabay: string } };
@@ -135,7 +135,7 @@ const settings: Settings = {
     ollama_base_url: "", ollama_model: "llama3.2:3b", wake_word: "portal",
   },
   chat: { telegram_bot_token: "", telegram_chat_id: "", discord_webhook_url: "", discord_bot_token: "", discord_channel_id: "" },
-  tv: { enabled: false, ip: "", mac: "", port: 8001 },
+  tv: { enabled: false, ip: "", mac: "", port: 8001, dim_pct: 35 },
   update: { manifest_url: "" },
   art_online: {
     enabled: true, providers: ["picsum", "wikimedia", "wallhaven"],
@@ -199,6 +199,7 @@ function mergeSettings(p: any): void {
     if (typeof p.tv.ip === "string") settings.tv.ip = p.tv.ip.trim();
     if (typeof p.tv.mac === "string") settings.tv.mac = p.tv.mac.trim();
     if (p.tv.port !== undefined) settings.tv.port = clamp(p.tv.port, 1, 65535, settings.tv.port);
+    if (p.tv.dim_pct !== undefined) settings.tv.dim_pct = clamp(p.tv.dim_pct, 5, 100, settings.tv.dim_pct);
   }
   if (p.update && typeof p.update.manifest_url === "string") settings.update.manifest_url = p.update.manifest_url.trim();
   if (p.voice && typeof p.voice === "object") {
@@ -1009,6 +1010,7 @@ function publicState(): any {
     settings_writable: settingsWritable,
     settings: publicSettings(),
     tv_on: tvOn,
+    display_brightness_pct: (settings.tv.enabled && tvOn === true) ? settings.tv.dim_pct : 100,
     update: updateState,
     version: VERSION,
     uptime_seconds: Math.floor(Date.now() / 1000) - START,
@@ -1219,6 +1221,7 @@ async function handlePost(path: string, req: Request): Promise<Response> {
     publish("wallportal/art_interval_seconds", String(artIntervalSeconds), true);
     if (patch.news_feeds) void fetchNews();
     if (patch.weather_location) void fetchWeather();
+    if (patch.tv) void tvProbeTick();
     logEvent(`settings updated: ${Object.keys(patch).join(",")}`);
     return jsonRes(publicState());
   } else if (path === "/api/notes") {

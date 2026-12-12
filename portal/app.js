@@ -452,11 +452,13 @@ $("#setNaturePack")?.addEventListener("click", () => {
 const saveTv = () => postSettings({ tv: {
   enabled: $("#setTvEnabled").checked, ip: $("#setTvIp").value.trim(),
   mac: $("#setTvMac").value.trim(), port: parseInt($("#setTvPort").value, 10) || 8001,
+  dim_pct: parseInt($("#setTvDim").value, 10) || 35,
 } });
 $("#setTvEnabled").addEventListener("change", saveTv);
 $("#setTvIp").addEventListener("change", saveTv);
 $("#setTvMac").addEventListener("change", saveTv);
 $("#setTvPort").addEventListener("change", saveTv);
+$("#setTvDim")?.addEventListener("change", saveTv);
 $("#setUpdateUrl").addEventListener("change", (e) => postSettings({ update: { manifest_url: e.target.value.trim() } }));
 $("#setUpdateCheck").addEventListener("click", async () => {
   $("#setUpdateStatus").textContent = "Checking…";
@@ -659,7 +661,7 @@ function applyServerSettings(s) {
   }
   if (st.tv) {
     setChk("#setTvEnabled", st.tv.enabled);
-    setVal("#setTvIp", st.tv.ip); setVal("#setTvMac", st.tv.mac); setVal("#setTvPort", st.tv.port);
+    setVal("#setTvIp", st.tv.ip); setVal("#setTvMac", st.tv.mac); setVal("#setTvPort", st.tv.port); setVal("#setTvDim", st.tv.dim_pct);
   }
   if (st.update) setVal("#setUpdateUrl", st.update.manifest_url);
   // Visual application.
@@ -667,7 +669,9 @@ function applyServerSettings(s) {
   document.body.classList.toggle("compact", st.ui_density === "compact");
   const wx = $("#artWeatherBox");
   if (wx) wx.style.display = st.weather_enabled === false ? "none" : "";
-  document.body.classList.toggle("dimmed", Boolean(st.tv?.enabled && s.tv_on === true));
+  const pct = s.display_brightness_pct ?? 100;
+  const stageEl = $("#stage");
+  if (stageEl) stageEl.style.filter = (!window.__hwDim && pct < 100) ? `brightness(${pct / 100})` : "";
   // Update banner + settings status.
   const upd = s.update || {};
   const banner = $("#updateBanner");
