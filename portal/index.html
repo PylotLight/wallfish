@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Custom wall portal — glass UI</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1>Custom wall portal (no Home Assistant)</h1>
+    <p>Glass UI test build. The <b>server</b> owns mode logic: presence → art, tap → controls,
+       idle → art, walk away → off. In Electron this same page is the webview content.</p>
+  </div>
+  <div class="hdr-actions">
+    <a href="/api/state" target="_blank" rel="noopener">Raw portal state (JSON) ↗</a>
+    <button id="fsBtn" type="button">Fullscreen screen</button>
+  </div>
+</header>
+
+<main>
+  <section id="screenWrap">
+    <div id="stage" title="Simulated panel — tap/click anywhere">
+      <!-- ART -->
+      <div id="artMode" class="mode" hidden>
+        <div id="artMat">
+          <img id="artA" alt="artwork">
+          <img id="artB" alt="">
+        </div>
+        <div class="glass art-clock">
+          <div id="artClock">--:--</div>
+          <div id="artDate">—</div>
+        </div>
+        <div class="glass art-weather">
+          <div class="w-temp" id="weatherTemp">--°</div>
+          <div class="w-meta">
+            <span id="weatherLabel">—</span>
+            <span id="weatherHiLo"></span>
+            <span class="w-place" id="weatherPlace"></span>
+          </div>
+          <span class="chip" id="artPresence">no presence</span>
+        </div>
+        <div class="glass art-bottom">
+          <div class="news" id="newsBox" hidden>
+            <span class="news-feed" id="newsFeed">NEWS</span>
+            <span class="news-title" id="newsTitle">—</span>
+          </div>
+          <nav class="dock inline">
+            <button type="button" data-nav="controls">Controls</button>
+            <button type="button" data-nav="status">Status</button>
+            <button type="button" data-nav="settings">Settings</button>
+          </nav>
+        </div>
+      </div>
+
+      <!-- DASHBOARD PAGES -->
+      <div id="dashMode" class="mode" hidden>
+        <section id="page-controls" class="page">
+          <div class="dash-top">
+            <span id="dashClock">--:--</span>
+            <span class="chip glass-chip" id="idleChip">idle --s</span>
+          </div>
+          <div class="tiles" id="tiles"></div>
+        </section>
+
+        <section id="page-status" class="page" hidden>
+          <h2 class="page-title">Status</h2>
+          <div class="status-grid">
+            <div class="glass panel">
+              <h3>Portal</h3>
+              <dl id="statusPortal"></dl>
+            </div>
+            <div class="glass panel">
+              <h3>Devices</h3>
+              <dl id="statusDevices"></dl>
+            </div>
+            <div class="glass panel">
+              <h3>Sensors</h3>
+              <dl id="statusSensors"></dl>
+            </div>
+            <div class="glass panel">
+              <h3>Recent events</h3>
+              <ol id="statusEvents" class="events-mini"></ol>
+            </div>
+          </div>
+        </section>
+
+        <section id="page-settings" class="page" hidden>
+          <h2 class="page-title">Settings</h2>
+          <div class="glass panel settings-panel">
+            <label class="set-row"><span>Idle → art after</span>
+              <select id="setIdle">
+                <option value="5">5s</option>
+                <option value="10">10s</option>
+                <option value="20">20s</option>
+                <option value="60">60s</option>
+                <option value="180">3min</option>
+                <option value="600">10min</option>
+              </select>
+            </label>
+            <label class="set-row"><span>Artwork mat (passe-partout)</span>
+              <input type="checkbox" id="setMat">
+            </label>
+            <div class="set-row"><span>Night mode (panel off until touch)</span>
+              <button type="button" id="setNight">Toggle</button>
+            </div>
+            <div class="set-row"><span>Presence simulation (test only)</span>
+              <button type="button" id="setPresence">Walk up / leave</button>
+            </div>
+            <p class="set-note">In the Electron build these same controls stay in the web UI;
+              only display power (blank/unblank) and kiosk lockdown live in the shell.</p>
+          </div>
+        </section>
+
+        <nav class="dock glass">
+          <button type="button" data-nav="art">Art</button>
+          <button type="button" data-nav="controls">Controls</button>
+          <button type="button" data-nav="status">Status</button>
+          <button type="button" data-nav="settings">Settings</button>
+        </nav>
+      </div>
+
+      <!-- OFF -->
+      <div id="offMode" class="mode" hidden>
+        <div class="off-clock" id="offClock">--:--</div>
+        <div class="off-hint">panel asleep · tap anywhere to wake</div>
+      </div>
+    </div>
+    <div id="profileLine" class="muted"></div>
+  </section>
+
+  <section id="harness">
+    <h2>Test harness (not part of the panel)</h2>
+    <div class="row">
+      <label>Hardware profile <select id="profileSel"></select></label>
+      <label>Idle → art after (server-side)
+        <select id="idleSel">
+          <option value="5">5s (fast test)</option>
+          <option value="10">10s</option>
+          <option value="20" selected>20s</option>
+          <option value="60">60s</option>
+          <option value="180">3min</option>
+          <option value="600">10min</option>
+        </select>
+      </label>
+      <label>Artwork mat <input type="checkbox" id="matChk"> passe-partout</label>
+    </div>
+    <div class="row buttons">
+      <button id="presenceBtn" type="button">Simulate: someone walks up</button>
+      <button id="walkBtn" type="button">Run walk-away sequence</button>
+      <button id="nightBtn" type="button">Night: panel off</button>
+    </div>
+    <div class="row">
+      <label>Electricity tariff (AUD/kWh) <input id="tariffIn" type="number" step="0.05" min="0" value="0.30"></label>
+      <label>Panel awake (h/day) <input id="awakeIn" type="number" step="0.5" min="0" max="24" value="4"></label>
+    </div>
+    <div id="powerOut" class="power"></div>
+    <p class="muted">Keys: <b>P</b> presence toggle · tap screen = touch. Electron shell hook:
+       <code>window.kioskAPI</code> is present only inside Electron.</p>
+    <h3>Event log (mirrors MQTT publishes)</h3>
+    <ol id="log"></ol>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

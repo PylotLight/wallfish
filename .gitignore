@@ -1,0 +1,16 @@
+# dependencies / build
+node_modules/
+__pycache__/
+*.pyc
+
+# local config & secrets (examples are tracked)
+electron/config.json
+.env
+*.secret
+
+# user artwork/photos (see art/README.md)
+art/*
+!art/README.md
+
+# misc
+.DS_Store

@@ -1,0 +1,157 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kiosk-test
+---
+# Retained only: dormant Home Assistant test data from the first iteration.
+# Nothing mounts this anymore (portal no longer uses HA). Delete manually if unwanted:
+#   kubectl delete pvc ha-config -n kiosk-test
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ha-config
+  namespace: kiosk-test
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mosquitto-config
+  namespace: kiosk-test
+data:
+  mosquitto.conf: |
+    listener 1883
+    allow_anonymous true
+    persistence false
+    log_dest stdout
+    listener 9001
+    protocol websockets
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mosquitto
+  namespace: kiosk-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: mosquitto}
+  template:
+    metadata:
+      labels: {app: mosquitto}
+    spec:
+      containers:
+        - name: mosquitto
+          image: eclipse-mosquitto:2
+          # image default CMD runs /mosquitto/config/mosquitto.conf (mounted below)
+          ports:
+            - {containerPort: 1883}
+            - {containerPort: 9001}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 100m, memory: 128Mi}
+          volumeMounts:
+            - {name: config, mountPath: /mosquitto/config}
+      volumes:
+        - name: config
+          configMap: {name: mosquitto-config}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mosquitto
+  namespace: kiosk-test
+spec:
+  selector: {app: mosquitto}
+  ports:
+    - {name: mqtt, port: 1883, targetPort: 1883}
+    - {name: ws, port: 9001, targetPort: 9001}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mosquitto-lb
+  namespace: kiosk-test
+spec:
+  type: LoadBalancer
+  selector: {app: mosquitto}
+  ports:
+    - {name: mqtt, port: 1883, targetPort: 1883}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kiosk-sim
+  namespace: kiosk-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: kiosk-sim}
+  template:
+    metadata:
+      labels: {app: kiosk-sim}
+    spec:
+      initContainers:
+        - name: art-download
+          image: curlimages/curl:latest
+          command:
+            - sh
+            - -c
+            - |
+              mkdir -p /art
+              for i in 1 2 3 4 5 6; do
+                curl -fsSL --max-time 30 -o /art/photo$i.jpg "https://picsum.photos/seed/kiosk$i/1920/1080" || echo "download $i failed (generated art fallback will be used)"
+              done
+              ls -la /art || true
+          volumeMounts:
+            - {name: art, mountPath: /art}
+      containers:
+        - name: kiosk-sim
+          image: python:3.12-alpine
+          command: ["python3", "/app/server.py"]
+          env:
+            - {name: PORT, value: "8080"}
+            - {name: ART_DIR, value: "/art"}
+            - {name: MQTT_HOST, value: mosquitto}
+            - {name: MQTT_PORT, value: "1883"}
+            - {name: TZ, value: Australia/Melbourne}
+            # Optional: set via a Secret to enable the Immich art proxy in portal.json
+            # - {name: IMMICH_API_KEY, valueFrom: {secretKeyRef: {name: immich-api, key: api-key}}}
+          ports:
+            - {containerPort: 8080}
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+          volumeMounts:
+            - {name: app, mountPath: /app, readOnly: true}
+            - {name: art, mountPath: /art, readOnly: true}
+      volumes:
+        - name: app
+          configMap: {name: kiosk-sim-app}
+        - name: art
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kiosk-sim
+  namespace: kiosk-test
+spec:
+  selector: {app: kiosk-sim}
+  ports:
+    - {name: http, port: 8080, targetPort: 8080}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kiosk-sim-lb
+  namespace: kiosk-test
+spec:
+  type: LoadBalancer
+  selector: {app: kiosk-sim}
+  ports:
+    - {name: http, port: 8099, targetPort: 8080}

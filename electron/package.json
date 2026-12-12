@@ -1,0 +1,15 @@
+{
+  "name": "wall-portal-kiosk",
+  "version": "0.1.0",
+  "description": "Minimal Electron shell for the custom wall portal (fullscreen webview, display-power hooks, embedded-server option).",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "start:windowed": "WALL_KIOSK=0 electron .",
+    "shot": "WALL_SHOT_PREFIX=./shots/shot WALL_KIOSK=0 electron ."
+  },
+  "devDependencies": {
+    "electron": "46.0.0-beta.3"
+  }
+}

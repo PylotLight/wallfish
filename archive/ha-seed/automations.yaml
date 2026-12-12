@@ -1,0 +1,92 @@
+- id: kiosk_presence_off_to_off
+  alias: "Kiosk test — nobody there: panel off, screensaver armed"
+  trigger:
+    - platform: state
+      entity_id: binary_sensor.simulated_presence
+      to: "off"
+  action:
+    - action: input_boolean.turn_on
+      target:
+        entity_id: input_boolean.kiosk_screensaver
+    - action: input_select.select_option
+      target:
+        entity_id: input_select.kiosk_mode
+      data:
+        option: "off"
+
+- id: kiosk_presence_on_to_art
+  alias: "Kiosk test — someone approaches: art wakes (not dashboard yet)"
+  trigger:
+    - platform: state
+      entity_id: binary_sensor.simulated_presence
+      to: "on"
+  condition:
+    - condition: state
+      entity_id: input_select.kiosk_mode
+      state: "off"
+  action:
+    - action: input_boolean.turn_on
+      target:
+        entity_id: input_boolean.kiosk_screensaver
+    - action: input_select.select_option
+      target:
+        entity_id: input_select.kiosk_mode
+      data:
+        option: "art"
+
+- id: kiosk_touch_to_dashboard
+  alias: "Kiosk test — touch activity: dashboard mode"
+  trigger:
+    - platform: state
+      entity_id: sensor.kiosk_activity_sim
+  condition:
+    - condition: state
+      entity_id: binary_sensor.simulated_presence
+      state: "on"
+  action:
+    - action: input_boolean.turn_off
+      target:
+        entity_id: input_boolean.kiosk_screensaver
+    - action: input_select.select_option
+      target:
+        entity_id: input_select.kiosk_mode
+      data:
+        option: "dashboard"
+
+- id: kiosk_idle_to_art
+  alias: "Kiosk test — idle too long: back to art"
+  trigger:
+    - platform: time_pattern
+      minutes: "/1"
+  condition:
+    - condition: state
+      entity_id: binary_sensor.simulated_presence
+      state: "on"
+    - condition: state
+      entity_id: input_select.kiosk_mode
+      state: "dashboard"
+    - condition: template
+      value_template: >
+        {% set last = states('sensor.kiosk_last_touch_epoch') | int(0) %}
+        {% set idle = states('input_number.idle_seconds') | float(60) %}
+        {{ last > 0 and (now().timestamp() - last) > idle }}
+  action:
+    - action: input_boolean.turn_on
+      target:
+        entity_id: input_boolean.kiosk_screensaver
+    - action: input_select.select_option
+      target:
+        entity_id: input_select.kiosk_mode
+      data:
+        option: "art"
+
+- id: kiosk_dashboard_notifies_mode
+  alias: "Kiosk test — log mode changes"
+  trigger:
+    - platform: state
+      entity_id: input_select.kiosk_mode
+  action:
+    - action: persistent_notification.create
+      data:
+        title: "Kiosk mode changed"
+        message: "Kiosk mode is now {{ trigger.to_state.state }}"

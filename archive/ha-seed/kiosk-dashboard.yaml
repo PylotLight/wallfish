@@ -1,0 +1,56 @@
+wallpanel:
+  enabled: true
+  hide_sidebar: true
+  hide_toolbar: true
+  fullscreen: false
+  idle_time: 60
+  fade_in_time: 1.0
+  fade_out_time_interaction: 0.3
+  screensaver_entity: input_boolean.kiosk_screensaver
+
+views:
+  - title: Dashboard
+    path: dashboard
+    icon: mdi:view-dashboard
+    cards:
+      - type: markdown
+        content: |
+          ## Kiosk test dashboard (real Home Assistant)
+          **First-time setup (2 min):** create your admin account if prompted, then
+          Settings → Devices & services → Add integration → MQTT → broker
+          `mosquitto`, port `1883`, no username/password. The entities below
+          come alive once the broker is connected.
+          This is the real HA instance from the cluster test stack. The
+          browser simulator (separate tab/port) pretends to be the Radxa +
+          TouchKio client and publishes TouchKio-style MQTT topics; watch
+          the entities below change as you tap / walk up / walk away in
+          the simulator. WallPanel (if wallpanel.js downloaded at boot)
+          mirrors the same idle→screensaver behaviour inside HA itself.
+      - type: entities
+        title: Kiosk state
+        entities:
+          - binary_sensor.simulated_presence
+          - input_select.kiosk_mode
+          - input_boolean.kiosk_screensaver
+          - sensor.kiosk_mode_sim
+          - sensor.kiosk_activity_sim
+          - sensor.kiosk_last_touch_epoch
+      - type: entities
+        title: Controls
+        entities:
+          - switch.living_light_sim
+          - input_number.idle_seconds
+      - type: horizontal-stacks
+        cards:
+          - type: button
+            entity: script.set_kiosk_art
+            icon: mdi:image
+            name: Art mode
+          - type: button
+            entity: script.set_kiosk_dashboard
+            icon: mdi:view-dashboard
+            name: Dashboard mode
+          - type: button
+            entity: script.set_kiosk_off
+            icon: mdi:power
+            name: Panel off

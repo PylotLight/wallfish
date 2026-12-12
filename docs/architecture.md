@@ -1,0 +1,108 @@
+# Architecture & tech stack
+
+## Shape of the system
+
+```mermaid
+flowchart LR
+    subgraph Panel["Panel device (target: Radxa Zero 3W)"]
+        OS["Armbian minimal + Cage (Wayland)"]
+        EL["Electron shell<br/>fullscreen · lockdown · blank/unblank hooks"]
+        OS --> EL
+    end
+    subgraph Server["Portal server (cluster k8s today; embedded on-panel optional)"]
+        PS["portal/server.py<br/>state machine · registry · rules"]
+        WEB["Glass web UI<br/>portal/ static files"]
+        PS --- WEB
+    end
+    EL -- "loads + polls /api/state (1.5–2s)" --> WEB
+    PS -- "MQTT pub/sub" --> MQ["Mosquitto broker"]
+    PS -- "LIFX LAN UDP 56700 (unicast)" --> LIFX["LIFX bulbs"]
+    MQ -- "MQTT" --> DEV["Future devices<br/>ESPHome · Tasmota · Shelly · Zigbee2MQTT"]
+    PS -- "HTTPS fetch + cache" --> EXT["Open-Meteo weather · RSS news · optional Immich"]
+    WEB -.->|same UI in any browser| BROWSER["Browser test client"]
+```
+
+The panel is a **thin client** by default: it renders what the server says
+and reports touch back. The server is small enough (Python stdlib, one file)
+to also run *embedded on the panel* itself (`WALL_EMBEDDED_SERVER=1` in the
+Electron shell) — same code, different topology. Decide per deployment:
+central = many panels, one brain, mains-powered server always on;
+embedded = standalone panel, works with only the LAN broker reachable.
+
+## Tech stack
+
+| Layer | Choice | Why / notes |
+|---|---|---|
+| Panel OS (target) | Armbian minimal (Bookworm) on Radxa Zero 3W | Mainline-ish kernel, long update runway; Radxa OS Debian is the fallback. See [hardware](hardware.md). |
+| Compositor | Cage (wlroots/Wayland) | Single-app kiosk compositor, no desktop. X11+Openbox is the fallback route. |
+| Panel shell | Electron **46.0.0-beta.3** (pinned) | Fullscreen/lockdown/power hooks; preload bridge for touch. Beta because that's the current release line; stable 45.x is the fallback pin. |
+| UI | Vanilla HTML/CSS/JS, glass design system | No framework build step; container-query units scale type to the panel. Same code in browser and Electron. Screenshots in `electron/shots/`. |
+| Portal server | Python 3 stdlib only (`portal/server.py`) | Zero dependencies: HTTP server, MQTT client, LIFX client, RSS/weather fetchers, art server. Runs anywhere Python does. |
+| Broker | Mosquitto | The automation backbone every device speaks. |
+| Device adapters | LIFX LAN (in-server), MQTT-generic (registry) | New device types = new registry entry or a small adapter function. Optional complex logic later: Node-RED on the same broker (logic only, not UI). |
+| External data | Open-Meteo (no key), RSS feeds, optional Immich proxy | All fetched server-side and cached; panel never calls the internet directly. |
+| Test deployment | k3s namespace `kiosk-test`, LoadBalancer services | `deploy/apply.sh`; dormant HA PVC retained from iteration 1. |
+
+## State machine (server-authoritative — ADR 0003)
+
+```
+        presence                    touch
+ off ─────────────► art ──────────────────────► dashboard
+  ▲                    ▲                             │
+  │                    └────── idle timeout ─────────┘
+  │                        (presence or not)
+  └──── no presence for idle_seconds after entering art
+```
+
+- `touch` also implies presence (someone is physically at the panel).
+- Manual night override (`/api/night`) pins `off` until touch/presence.
+- Clients never compute transitions; they render server `mode` and send
+  events (`POST /api/touch|presence|light|lifx|scene|idle|night`).
+- This fixed a real bug: client-side timers + a presence-gated idle rule
+  could stick the panel on the dashboard forever.
+
+## Protocols & topics
+
+- **HTTP/JSON** (portal): `GET /api/state` (full snapshot: mode, presence,
+  devices, sensors, weather, news, events), `GET /api/artlist`,
+  `POST /api/*` for events. Polling today; SSE/WebSocket push is planned.
+- **MQTT** (broker `mosquitto:1883`):
+  - Server publishes retained state under `wallportal/*` (mode, presence,
+    last_touch_epoch, idle_seconds, activity) and per-device state topics.
+  - Device commands consumed from each device's `command_topic` in
+    `portal.json` (LIFX adapter listens there; generic devices act on it
+    directly). Presence input: `kiosk/presence/set` (`PRESENT`/`AWAY`).
+  - ⚠️ Legacy naming debt: device topics use the `kiosk/sim/*` prefix from
+    the simulator era. Renaming to `wallportal/*` is a planned migration
+    (do it together with the first real MQTT device rollout).
+- **LIFX LAN** (UDP 56700): unicast to configured IP+serial (mirrors the
+  user's `lifx` CLI — see ADR 0004). Poll 20s; boot-time unicast scan of
+  `lifx.scan_cidr` re-discovers serial→IP.
+
+## Configuration
+
+| File | Contents |
+|---|---|
+| `portal/portal.json` | Device/sensor/scene registry, MQTT topics, rules, LIFX scan/poll, weather location, news feeds, art interval, optional Immich |
+| `electron/config.json` (local, gitignored) | Portal URL, kiosk on/off, blank/unblank shell commands, poll interval |
+| Env | `MQTT_HOST/PORT`, `ART_DIR`, `PORT`, `IMMICH_API_KEY` (secret, optional), Electron `WALL_*` flags |
+
+Settings changed in the UI today (idle timeout) are **in-memory only** and
+reset on server restart — persisting them is roadmap phase 1.
+
+## Security posture
+
+LAN-trust model for a home appliance: no auth on portal/MQTT yet, secrets
+only via env/secret manifests, Electron shell is hardened (sandbox on,
+node integration off, navigation locked to portal origin). Before any
+non-LAN exposure: add portal auth token, MQTT credentials/TLS, and put the
+cluster deployment behind the existing reverse-proxy/auth (Caddy/Pangolin)
+rather than the raw LoadBalancer ports.
+
+## Known limitations (honest list)
+
+- Polling instead of push; up to ~2s mode-change latency in the worst case.
+- Single-file server: fine at this scale, will split (state/api/adapters) when LIFX-style adapters multiply.
+- Demo content remains: thermostat tile + living-temp sensor are MQTT-fed
+  pattern examples; camera tile is a placeholder (real: WebRTC/go2rtc).
+- No auth, no persistence of UI settings, no TLS.

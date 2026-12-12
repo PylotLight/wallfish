@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Deploy (or update) the custom portal test stack into namespace kiosk-test.
+# No Home Assistant in this stack (see docs/decisions/0001); a dormant
+# ha-config PVC from the first iteration is intentionally left alone.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+NS=kiosk-test
+
+kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+
+kubectl create configmap kiosk-sim-app -n "$NS" \
+  --from-file=server.py=portal/server.py \
+  --from-file=index.html=portal/index.html \
+  --from-file=app.js=portal/app.js \
+  --from-file=style.css=portal/style.css \
+  --from-file=portal.json=portal/portal.json \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+
+kubectl apply -f deploy/k8s/base.yaml
+# ConfigMaps are mounted as files; restart so the portal picks up app/config changes.
+kubectl rollout restart deploy/mosquitto deploy/kiosk-sim -n "$NS"
+kubectl rollout status deploy/mosquitto -n "$NS" --timeout=180s
+kubectl rollout status deploy/kiosk-sim -n "$NS" --timeout=300s
+
+echo
+echo "=== Services (LAN) ==="
+kubectl get svc -n "$NS" | grep -E 'NAME|lb'
+echo
+NODE_IP=$(kubectl get svc kiosk-sim-lb -n "$NS" -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+echo "Custom portal:  http://${NODE_IP}:8099"
+echo "Portal state:   http://${NODE_IP}:8099/api/state"
+echo "MQTT:           mqtt://${NODE_IP}:1883  (anonymous, LAN test only)"
+echo "Teardown:       kubectl delete namespace $NS"

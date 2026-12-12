@@ -1,0 +1,35 @@
+set_kiosk_art:
+  alias: Put kiosk into art mode
+  sequence:
+    - action: input_boolean.turn_on
+      target:
+        entity_id: input_boolean.kiosk_screensaver
+    - action: input_select.select_option
+      target:
+        entity_id: input_select.kiosk_mode
+      data:
+        option: "art"
+
+set_kiosk_dashboard:
+  alias: Put kiosk into dashboard mode
+  sequence:
+    - action: input_boolean.turn_off
+      target:
+        entity_id: input_boolean.kiosk_screensaver
+    - action: input_select.select_option
+      target:
+        entity_id: input_select.kiosk_mode
+      data:
+        option: "dashboard"
+
+set_kiosk_off:
+  alias: Put kiosk to sleep (off)
+  sequence:
+    - action: input_boolean.turn_on
+      target:
+        entity_id: input_boolean.kiosk_screensaver
+    - action: input_select.select_option
+      target:
+        entity_id: input_select.kiosk_mode
+      data:
+        option: "off"

@@ -1,0 +1,231 @@
+"use strict";
+/**
+ * Minimal Electron shell for the custom wall portal.
+ *
+ * Responsibilities (only these):
+ *  - frameless fullscreen kiosk window, locked-down navigation
+ *  - load the portal web UI (remote cluster portal, or an embedded local
+ *    python portal server when WALL_EMBEDDED_SERVER=1)
+ *  - poll portal /api/state; on mode transitions run configured
+ *    blank/unblank shell commands (e.g. wlopm on Wayland, xset on X11)
+ *  - reload watchdog if the page fails to load
+ * Everything else (art, weather/news, controls, menus, idle logic) is the
+ * web UI + portal server — identical code in a plain browser.
+ *
+ * Deliberately NOT using Electron powerSaveBlocker: on Wayland its
+ * prevent-app-suspension maps to a display idle inhibitor, which would
+ * fight the portal's own off state. Display power is done via wlopm/xset
+ * commands from config instead; OS suspend is disabled at the OS level.
+ */
+const { app, BrowserWindow, globalShortcut, ipcMain, powerMonitor, screen } = require("electron");
+const { exec } = require("node:child_process");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+
+function loadConfig() {
+  const cfgPath = path.join(__dirname, "config.json");
+  let cfg = {};
+  try { cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8")); } catch { /* defaults below */ }
+  return {
+    portalUrl: process.env.PORTAL_URL || cfg.portalUrl || "http://127.0.0.1:8099",
+    kiosk: process.env.WALL_KIOSK !== "0" && cfg.kiosk !== false,
+    blankCommand: process.env.WALL_BLANK_CMD || cfg.blankCommand || "",
+    unblankCommand: process.env.WALL_UNBLANK_CMD || cfg.unblankCommand || "",
+    pollMs: Number(process.env.WALL_POLL_MS || cfg.pollMs || 2000),
+    embeddedServer: process.env.WALL_EMBEDDED_SERVER === "1",
+    serverScript: process.env.WALL_SERVER_PY || path.join(__dirname, "..", "portal", "server.py"),
+  };
+}
+
+const CFG = loadConfig();
+const SHOT_PREFIX = process.env.WALL_SHOT_PREFIX || "";
+
+if (process.env.WALL_DISABLE_GPU === "1") app.disableHardwareAcceleration();
+if (process.env.WALL_OZONE) app.commandLine.appendSwitch("ozone-platform", process.env.WALL_OZONE);
+// Wayland: Electron >= 38.2 uses Wayland by default; older builds need the switch above.
+
+let win = null;
+let serverChild = null;
+let lastMode = null;
+let blanked = false;
+
+function runCmd(cmd, label) {
+  if (!cmd) return;
+  exec(cmd, { timeout: 5000 }, (err) => {
+    console.log(`[display] ${label}: ${cmd}${err ? ` -> FAILED ${err.message}` : " -> ok"}`);
+  });
+}
+
+function portalOrigin() {
+  try { return new URL(CFG.portalUrl).origin; } catch { return null; }
+}
+
+async function waitForPortal(tries = 60) {
+  for (let i = 0; i < tries; i++) {
+    try {
+      const r = await fetch(`${CFG.portalUrl.replace(/\/$/, "")}/api/state`);
+      if (r.ok) return true;
+    } catch { /* not up yet */ }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return false;
+}
+
+function startEmbeddedServer() {
+  let port = "8099";
+  try { port = new URL(CFG.portalUrl).port || "8099"; } catch { /* keep default */ }
+  const env = {
+    ...process.env,
+    PORT: port,
+    ART_DIR: process.env.ART_DIR || path.join(__dirname, "..", "art"),
+    MQTT_HOST: process.env.MQTT_HOST || "127.0.0.1",
+    MQTT_PORT: process.env.MQTT_PORT || "1883",
+  };
+  console.log(`[embedded] starting portal server: python3 ${CFG.serverScript} (port ${port})`);
+  serverChild = spawn("python3", [CFG.serverScript], { env, stdio: "inherit" });
+  serverChild.on("exit", (code) => console.log(`[embedded] portal server exited (${code})`));
+}
+
+function applyMode(mode) {
+  if (mode === lastMode) return;
+  console.log(`[portal] mode ${lastMode} -> ${mode}`);
+  if (mode === "off" && !blanked) {
+    blanked = true;
+    runCmd(CFG.blankCommand, "blank");
+  } else if (mode !== "off" && blanked) {
+    blanked = false;
+    runCmd(CFG.unblankCommand, "unblank");
+  }
+  lastMode = mode;
+}
+
+function startModePoll() {
+  const tick = async () => {
+    try {
+      const r = await fetch(`${CFG.portalUrl.replace(/\/$/, "")}/api/state`);
+      if (r.ok) {
+        const s = await r.json();
+        if (s && typeof s.mode === "string") applyMode(s.mode);
+      }
+    } catch { /* portal briefly down; load watchdog handles the UI side */ }
+  };
+  tick();
+  setInterval(tick, Math.max(500, CFG.pollMs));
+}
+
+function createWindow() {
+  const shot = Boolean(SHOT_PREFIX);
+  const { width, height } = screen.getPrimaryDisplay().workAreaSize;
+  win = new BrowserWindow({
+    width: shot ? Number(process.env.WALL_WIN_W || 1280) : width,
+    height: shot ? Number(process.env.WALL_WIN_H || 720) : height,
+    x: 0,
+    y: 0,
+    frame: false,
+    fullscreen: CFG.kiosk && !shot,
+    kiosk: CFG.kiosk && !shot,
+    autoHideMenuBar: true,
+    backgroundColor: "#000000",
+    show: true,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  // Lockdown: never navigate away from the portal origin, no extra windows.
+  const origin = portalOrigin();
+  win.webContents.on("will-navigate", (event, url) => {
+    try {
+      if (origin && new URL(url).origin !== origin) event.preventDefault();
+    } catch { event.preventDefault(); }
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("context-menu", (event) => event.preventDefault());
+  win.webContents.on("did-fail-load", (_e, code, desc) => {
+    console.log(`[load] failed (${code} ${desc}); retrying in 5s -> ${CFG.portalUrl}`);
+    setTimeout(() => { if (win && !win.isDestroyed()) win.loadURL(CFG.portalUrl).catch(() => {}); }, 5000);
+  });
+
+  if (shot) {
+    win.webContents.once("did-finish-load", async () => {
+      const delay = Number(process.env.WALL_SHOT_DELAY_MS || 3000);
+      await new Promise((r) => setTimeout(r, delay));
+      try {
+        const img = await win.webContents.capturePage();
+        const artPath = `${SHOT_PREFIX}-art.png`;
+        fs.mkdirSync(path.dirname(path.resolve(artPath)), { recursive: true });
+        fs.writeFileSync(artPath, img.toPNG());
+        console.log(`[shot] wrote ${artPath}`);
+        await win.webContents.executeJavaScript(
+          "document.querySelector('#stage')?.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))"
+        );
+        await new Promise((r) => setTimeout(r, 2500));
+        const img2 = await win.webContents.capturePage();
+        const dashPath = `${SHOT_PREFIX}-dash.png`;
+        fs.writeFileSync(dashPath, img2.toPNG());
+        console.log(`[shot] wrote ${dashPath}`);
+      } catch (e) {
+        console.error("[shot] failed:", e);
+      }
+      app.quit();
+    });
+  }
+
+  win.loadURL(CFG.portalUrl).catch((e) => console.log(`[load] initial load failed: ${e.message}`));
+  return win;
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("ready", async () => {
+    appMenuOff();
+    if (CFG.embeddedServer) {
+      startEmbeddedServer();
+      const up = await waitForPortal();
+      console.log(`[embedded] portal reachable: ${up}`);
+    }
+    createWindow();
+    startModePoll();
+
+    if (CFG.kiosk && !SHOT_PREFIX) {
+      try {
+        globalShortcut.register("Alt+Tab", () => console.log("[keys] Alt+Tab swallowed (kiosk)"));
+        globalShortcut.register("Alt+F4", () => console.log("[keys] Alt+F4 swallowed (kiosk)"));
+      } catch (e) {
+        console.log(`[keys] global shortcuts unavailable on this platform/session: ${e.message}`);
+      }
+    }
+
+    powerMonitor.on("resume", () => {
+      console.log("[power] system resumed; reloading portal");
+      if (win && !win.isDestroyed()) win.loadURL(CFG.portalUrl).catch(() => {});
+    });
+
+    ipcMain.on("wall-touch", (_e, source) => {
+      if (blanked) {
+        blanked = false;
+        runCmd(CFG.unblankCommand, "unblank(touch)");
+      }
+      console.log(`[touch] ${source}`);
+    });
+  });
+
+  app.on("before-quit", () => {
+    try { globalShortcut.unregisterAll(); } catch { /* ignore */ }
+    if (serverChild && !serverChild.killed) serverChild.kill("SIGTERM");
+  });
+  app.on("window-all-closed", () => app.quit());
+}
+
+function appMenuOff() {
+  try {
+    const { Menu } = require("electron");
+    Menu.setApplicationMenu(null);
+  } catch { /* ignore */ }
+}
