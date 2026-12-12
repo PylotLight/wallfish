@@ -221,3 +221,36 @@ Built and tested 2026-12-12:
   (both off, 59%/2700K and 60%/1500K), and a SetPower OFF to the already-off
   Living Room returned ack=True with no visible flash. Demo fan/lock/kitchen
   devices were removed; thermostat + living-temp sensor remain demo/MQTT-fed.
+
+## Later update — community panels + voice stack (2026-12-12)
+
+Source: r/homeassistant wall-dashboard threads (27″ touchscreen build,
+24/7 Mac-mini TV with 7 rotating views, auto-generated room dashboards)
+and local-voice write-ups (Wyoming/Whisper/Piper/Ollama pipelines).
+
+Recurring must-haves we adopted into the backlog (docs/features.md):
+person cards, room/floor drill-downs, appliance progress cards, bin-day
+countdowns, month/week calendar, go2rtc camera pages, media/Jellyfin
+pages, energy/solar/EV views, security page with doorbell popups,
+good-night/leaving-home scenes, rotating info views on idle, and the
+room-photo overlay trick.
+
+Voice consensus: wake-word on the satellite → faster-whisper (or
+speech-to-phrase for closed commands) → *deterministic intent engine
+first* (fast, reliable) → small Ollama model only for open-ended chat →
+Piper/Kokoro TTS. Wyoming is the HA-centric TCP protocol; our portal uses
+the equivalent HTTP APIs instead (faster-whisper-server, Ollama
+`/api/chat`, Kokoro-FastAPI `/v1/audio/speech`).
+
+Local discovery: the cluster already runs a Kokoro deployment
+(`default/kokoros-tts`, ghcr.io/lucasjinreal/kokoros:main, OpenAI mode,
+limits 2 CPU/4 GiB) **scaled to 0**. Scaled to 1 for a probe it served
+`/v1/audio/speech` (model `kokoro`, voice `af_heart`, WAV 24 kHz) through
+the portal voice endpoint; scaled back to 0 afterwards. No Whisper/Ollama
+services exist on the cluster yet — those are NAS-side installs to come
+(settings voice.* URLs default empty / Kokoro svc URL).
+
+Image generation reality check: ComfyUI on a ≥8 GB VRAM NVIDIA card does
+SDXL ~8 s warm (3090 measured), Flux fp8 ~80 s warm on 12 GB. None of our
+current hardware (Radxa, Surface Book 1, cluster node — no GPU visible)
+qualifies; parked behind a NAS GPU future purchase.

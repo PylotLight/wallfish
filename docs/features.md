@@ -69,7 +69,26 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
 - ✅ Maps: Google Maps embed search + category chips (no sign-in in embed)
 - ✅ AI search: Perplexity/ChatGPT/Claude/Maps popup windows (Electron persistent-login window; sites refuse iframes)
 - ✅ Chat: Telegram (getUpdates + send) and Discord (bot read/send or webhook send-only) via portal server endpoints; credentials stored server-side only, redacted in state
+- ✅ Voice: push-to-talk (mic → Whisper → deterministic intent → optional Ollama decision model → Kokoro/Piper speech). Wake-word is settings-only for now; ESP32/Wyoming satellite is the future path
 - 🔜 Calendar page (ICS/CalDAV) — phase 1
+
+## Community-inspired backlog (from r/homeassistant / YouTube panel tours)
+
+Patterns that recur across the best wall panels, mapped to our stack:
+
+- 🔜 **Rooms/floors view** — devices already carry a `room` field; group Controls by room with per-room drill-down and floor-wide All On/Off.
+- 🔜 **Rotating art-mode views** — cycle Art → weather/calendar → news → cameras every N minutes (the Mac-mini TV-dashboard pattern), returning to art on touch.
+- 🔜 **Calendar month/week** with on-screen event add (Skylight-style), Google/ICS sources.
+- 🔜 **Cameras page** — go2rtc WebRTC grid, tap-to-fullscreen, swipe between cams (tile placeholder exists).
+- 🔜 **Media now-playing** — Jellyfin (already on our cluster) latest/now-playing + playback control; Sonos/Music Assistant pattern.
+- 🔜 **Bin day countdown** — AU council recurrence widget; trivial config, beloved in practice.
+- 🔜 **Energy & appliances** — generic sensor/progress/history cards (washer running, solar, EV, vacuum) once such devices exist on MQTT.
+- 💭 **Person cards + live map** — household locations (OwnTracks/MQTT) with battery; privacy opt-in per person.
+- 💭 **Security page** — open-sensor list, alarm arm/disarm, doorbell fullscreen popup, Frigate clips. Needs hardware first.
+- 💭 **Good Night / Leaving Home** scenes with undo; **All Off** in the art overlay.
+- 💭 **Room-photo dashboards** — real photo of the room with live-state hotspots blended over it (CSS mix-blend trick from the community).
+- 💭 **Traffic / transit widgets** via the Maps/app iframe pattern.
+- 💭 **Shopping & to-do lists** — notes app upgrade to shared checklists.
 
 ## Updates & install
 

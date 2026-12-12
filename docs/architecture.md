@@ -81,6 +81,44 @@ embedded = standalone panel, works with only the LAN broker reachable.
   user's `lifx` CLI — see ADR 0004). Poll 20s; boot-time unicast scan of
   `lifx.scan_cidr` re-discovers serial→IP.
 
+## Voice pipeline (v1: push-to-talk, NAS-hosted AI)
+
+```
+mic (panel/browser) ──audio──► portal /api/voice/transcribe
+                                     │  (forwards to Whisper base URL, OpenAI-compatible)
+                                     ▼
+                              transcript ──► deterministic intent parser
+                                     │        (lights on/off/dim, all-off, time, weather — instant, no model)
+                                     ▼ no match
+                              Ollama decision model (settings.voice.ollama_*)
+                                     │  constrained JSON intent, validated server-side
+                                     ▼
+                              actuation via existing device paths (LIFX/MQTT)
+                                     │
+              reply text ◄───────────┘
+                    │
+                    ▼
+        Kokoro/Piper TTS (settings.voice.tts_*; default: the cluster's
+        kokoros-tts OpenAI-compatible service) ──► panel speaker
+```
+
+- The cluster already has a Kokoro TTS deployment (`default/kokoros-tts`,
+  ghcr `lucasjinreal/kokoros:main`, OpenAI `/v1/audio/speech`) — currently
+  **scaled to 0**; enable with
+  `kubectl scale deploy/kokoros-tts -n default --replicas=1`.
+  Verified end-to-end through the portal (163 KB WAV for a short reply).
+- Whisper and the decision model are **not yet deployed** by us: any
+  OpenAI-compatible faster-whisper server works for STT; a small Ollama
+  model (llama3.2:3b class) suffices for intent parsing. Until then the
+  deterministic parser + browser `speechSynthesis` fallback carry the demo.
+- Wake word is settings-only in v1 (nothing listens continuously — privacy
+  by design). The grown-up version is an ESP32 satellite (Wyoming protocol)
+  or openWakeWord on the panel; both are phase-2.5 work.
+- Image generation is parked: needs a NAS GPU ≥8 GB VRAM running ComfyUI
+  (SDXL ≈ 8 s warm at 1024² on a 3090-class card; Flux fp8 ≈ 80 s on
+  12 GB). Current hardware (Radxa, Surface Book, cluster node) has no
+  usable GPU for it — see roadmap phase 6.
+
 ## Configuration
 
 | File | Contents |

@@ -181,9 +181,19 @@
               <span class="set-label">Mini-apps</span>
               <label class="set-row"><span>Notes</span><input type="checkbox" class="app-toggle" data-app="notes" checked></label>
               <label class="set-row"><span>Japanese study</span><input type="checkbox" class="app-toggle" data-app="japanese" checked></label>
+              <label class="set-row"><span>Voice assistant</span><input type="checkbox" class="app-toggle" data-app="voice" checked></label>
               <label class="set-row"><span>Maps</span><input type="checkbox" class="app-toggle" data-app="maps"></label>
               <label class="set-row"><span>Chat (Telegram / Discord)</span><input type="checkbox" class="app-toggle" data-app="chat"></label>
               <label class="set-row"><span>AI search</span><input type="checkbox" class="app-toggle" data-app="ai"></label>
+            </div>
+            <div class="set-block">
+              <span class="set-label">Voice (NAS AI services, OpenAI-compatible)</span>
+              <input class="txt-input" id="setWhisperUrl" data-kbd placeholder="Whisper base URL e.g. http://nas:8000/v1">
+              <input class="txt-input" id="setTtsUrl" data-kbd placeholder="TTS base URL (Kokoro/Piper)">
+              <input class="txt-input" id="setTtsVoice" data-kbd placeholder="TTS voice (e.g. af_heart)">
+              <input class="txt-input" id="setOllamaUrl" data-kbd placeholder="Ollama base URL e.g. http://nas:11434">
+              <input class="txt-input" id="setOllamaModel" data-kbd placeholder="Decision model e.g. llama3.2:3b">
+              <input class="txt-input" id="setWakeWord" data-kbd placeholder="Wake word (record only — push-to-talk for now)">
             </div>
             <div class="set-block">
               <span class="set-label">Chat credentials (stored on the server, never broadcast)</span>
@@ -244,6 +254,28 @@
           </div>
           <div class="kana-grid" id="jpChart"></div>
           <div id="jpDetail" class="glass panel" style="margin-top:14px">Tap a character…</div>
+        </section>
+
+        <section id="page-app-voice" class="page scroll" hidden>
+          <h2 class="page-title">Voice</h2>
+          <p class="set-note" style="margin-top:0">Push-to-talk: Whisper transcribes, simple light commands are handled deterministically,
+             open questions go to your decision model (Ollama), and the reply is spoken (Kokoro/Piper).</p>
+          <div style="display:flex;flex-direction:column;align-items:center;gap:14px;margin:18px 0">
+            <button type="button" id="voiceBtn" class="voice-btn" aria-label="Push to talk">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 19v3"/></svg>
+            </button>
+            <div id="voiceBtnLabel">Tap to talk</div>
+            <div id="voiceStatus" class="muted">Microphone idle</div>
+          </div>
+          <div class="glass panel" style="margin-bottom:12px"><h3>You</h3><p id="voiceText">—</p></div>
+          <div class="glass panel"><h3>Portal</h3><p id="voiceReplyText">—</p></div>
+          <div class="row buttons" style="margin-top:14px">
+            <button type="button" class="chip-btn" data-voice-cmd="Turn on Living Room">Turn on Living Room</button>
+            <button type="button" class="chip-btn" data-voice-cmd="Dim Bedroom to 30 percent">Dim Bedroom to 30%</button>
+            <button type="button" class="chip-btn" data-voice-cmd="All lights off">All lights off</button>
+            <button type="button" class="chip-btn" data-voice-cmd="What time is it">What time is it</button>
+            <button type="button" class="chip-btn" data-voice-cmd="What's the weather?">Weather</button>
+          </div>
         </section>
 
         <section id="page-app-maps" class="page scroll" hidden>

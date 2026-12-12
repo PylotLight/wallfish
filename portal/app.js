@@ -34,6 +34,7 @@ const ICON_PATHS = {
   pin: '<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
   chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   sparkles: '<path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 19v3"/>',
   dot: '<circle cx="12" cy="12" r="3.2"/>',
 };
 function iconSvg(name) {
@@ -80,7 +81,7 @@ function renderView() {
   $("#artMode").hidden = !(serverMode !== "off" && showArt);
   $("#offMode").hidden = serverMode !== "off";
   $("#dashMode").hidden = !(serverMode === "dashboard" && !showArt);
-  for (const p of ["controls", "status", "settings", "apps", "app-notes", "app-japanese", "app-maps", "app-chat", "app-ai"]) {
+  for (const p of ["controls", "status", "settings", "apps", "app-notes", "app-japanese", "app-voice", "app-maps", "app-chat", "app-ai"]) {
     const el = $("#page-" + p);
     if (el) el.hidden = r !== p;
   }
@@ -384,6 +385,17 @@ chatField("#setTgChat", "telegram_chat_id");
 chatField("#setDcWebhook", "discord_webhook_url");
 chatField("#setDcBotToken", "discord_bot_token");
 chatField("#setDcChannel", "discord_channel_id");
+const saveVoice = () => postSettings({ voice: {
+  whisper_base_url: $("#setWhisperUrl").value.trim(),
+  tts_base_url: $("#setTtsUrl").value.trim(),
+  tts_voice: $("#setTtsVoice").value.trim(),
+  ollama_base_url: $("#setOllamaUrl").value.trim(),
+  ollama_model: $("#setOllamaModel").value.trim(),
+  wake_word: $("#setWakeWord").value.trim(),
+} });
+for (const sel of ["#setWhisperUrl", "#setTtsUrl", "#setTtsVoice", "#setOllamaUrl", "#setOllamaModel", "#setWakeWord"]) {
+  $(sel)?.addEventListener("change", saveVoice);
+}
 const saveTv = () => postSettings({ tv: {
   enabled: $("#setTvEnabled").checked, ip: $("#setTvIp").value.trim(),
   mac: $("#setTvMac").value.trim(), port: parseInt($("#setTvPort").value, 10) || 8001,
@@ -558,6 +570,14 @@ function applyServerSettings(s) {
     setVal("#setTgChat", st.chat.telegram_chat_id);
     setVal("#setDcChannel", st.chat.discord_channel_id);
   }
+  if (st.voice) {
+    setVal("#setWhisperUrl", st.voice.whisper_base_url);
+    setVal("#setTtsUrl", st.voice.tts_base_url);
+    setVal("#setTtsVoice", st.voice.tts_voice);
+    setVal("#setOllamaUrl", st.voice.ollama_base_url);
+    setVal("#setOllamaModel", st.voice.ollama_model);
+    setVal("#setWakeWord", st.voice.wake_word);
+  }
   if (st.tv) {
     setChk("#setTvEnabled", st.tv.enabled);
     setVal("#setTvIp", st.tv.ip); setVal("#setTvMac", st.tv.mac); setVal("#setTvPort", st.tv.port);
@@ -634,6 +654,7 @@ async function poll() {
 const APPS = [
   { id: "notes", name: "Notes", icon: "note", desc: "Scratch pad with on-screen keyboard" },
   { id: "japanese", name: "Japanese", icon: "book", desc: "Daily kanji + kana study" },
+  { id: "voice", name: "Voice", icon: "mic", desc: "Push-to-talk assistant (Whisper + Kokoro + decision model)" },
   { id: "maps", name: "Maps", icon: "pin", desc: "Google Maps, large-screen" },
   { id: "chat", name: "Chat", icon: "chat", desc: "Telegram / Discord updates" },
   { id: "ai", name: "AI search", icon: "sparkles", desc: "Ask AI in a popup window" },
@@ -877,6 +898,83 @@ async function sendChat() {
 document.querySelectorAll("[data-chat-tab]").forEach((b) => b.addEventListener("click", () => { chatSource = b.dataset.chatTab; loadChat(); }));
 $("#chatSend")?.addEventListener("click", sendChat);
 $("#chatInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") sendChat(); });
+
+// --- Voice assistant (push-to-talk): mic -> Whisper (NAS) -> deterministic/Ollama intent -> Kokoro TTS
+let voiceRecorder = null, voiceStream = null, voiceChunks = [], voiceRecording = false;
+function setVoiceStatus(t) { const el = $("#voiceStatus"); if (el) el.textContent = t; }
+async function speakReply(text) {
+  if (!text) return;
+  try {
+    const res = await fetch("/api/voice/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+    if (res.ok && (res.headers.get("content-type") || "").includes("audio")) {
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = new Audio(url);
+      a.onended = () => URL.revokeObjectURL(url);
+      await a.play();
+      return;
+    }
+  } catch { /* fall through to browser TTS */ }
+  try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(text)); } catch {}
+}
+async function runVoiceText(text) {
+  const t = String(text || "").trim();
+  if (!t) return;
+  $("#voiceText").textContent = t;
+  setVoiceStatus("Thinking…");
+  const r = await post("/api/voice/chat", { text: t });
+  const reply = r?.reply || "I didn't manage that.";
+  $("#voiceReplyText").textContent = reply;
+  setVoiceStatus(r?.source ? `via ${r.source}${r.executed ? " · acted" : ""}` : "");
+  poll();
+  await speakReply(reply);
+}
+async function processVoiceAudio() {
+  setVoiceStatus("Transcribing…");
+  const blob = new Blob(voiceChunks, { type: voiceRecorder?.mimeType || "audio/webm" });
+  voiceChunks = [];
+  if (!blob.size) { setVoiceStatus("No audio captured — tap again and speak after the prompt."); return; }
+  try {
+    const fd = new FormData();
+    fd.append("file", blob, "audio.webm");
+    const r = await (await fetch("/api/voice/transcribe", { method: "POST", body: fd })).json();
+    if (!r.ok || !r.text) {
+      setVoiceStatus(r.error ? `Transcription unavailable: ${r.error}` : "Couldn't hear that — try again closer to the mic.");
+      return;
+    }
+    await runVoiceText(r.text);
+  } catch (e) {
+    setVoiceStatus(`Transcription failed: ${e} (is Whisper configured in Settings → Voice?)`);
+  }
+}
+async function toggleVoice() {
+  const btn = $("#voiceBtn");
+  if (voiceRecording) {
+    try { voiceRecorder?.stop(); } catch {}
+    voiceStream?.getTracks().forEach((t) => t.stop());
+    voiceRecording = false;
+    btn?.classList.remove("recording");
+    $("#voiceBtnLabel").textContent = "Tap to talk";
+    return;
+  }
+  try {
+    voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (e) {
+    setVoiceStatus(`Microphone unavailable: ${e?.name || e} — allow mic permission (Electron prompts once; check OS privacy settings).`);
+    return;
+  }
+  voiceChunks = [];
+  voiceRecorder = new MediaRecorder(voiceStream);
+  voiceRecorder.ondataavailable = (e) => { if (e.data?.size) voiceChunks.push(e.data); };
+  voiceRecorder.onstop = () => { void processVoiceAudio(); };
+  voiceRecorder.start();
+  voiceRecording = true;
+  btn?.classList.add("recording");
+  $("#voiceBtnLabel").textContent = "Listening… tap to stop";
+  setVoiceStatus("Listening…");
+}
+$("#voiceBtn")?.addEventListener("click", () => { void toggleVoice(); });
+document.querySelectorAll("[data-voice-cmd]").forEach((b) => b.addEventListener("click", () => { void runVoiceText(b.dataset.voiceCmd); }));
 
 // --- On-screen keyboard (shared by notes, maps, AI, chat, settings text fields)
 let oskTarget = null, oskShift = false, oskNum = false;

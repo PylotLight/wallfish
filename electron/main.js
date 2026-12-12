@@ -17,7 +17,7 @@
  * fight the portal's own off state. Display power is done via wlopm/xset
  * commands from config instead; OS suspend is disabled at the OS level.
  */
-const { app, BrowserWindow, globalShortcut, ipcMain, powerMonitor, screen } = require("electron");
+const { app, BrowserWindow, globalShortcut, ipcMain, powerMonitor, screen, session } = require("electron");
 const { exec } = require("node:child_process");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -221,6 +221,18 @@ function createWindow() {
             const notesPath = `${SHOT_PREFIX}-notes.png`;
             fs.writeFileSync(notesPath, imgN.toPNG());
             console.log(`[shot] wrote ${notesPath}`);
+            await win.webContents.executeJavaScript(
+              "document.querySelector('[data-nav=\"apps\"]')?.click()"
+            );
+            await new Promise((r) => setTimeout(r, 900));
+            await win.webContents.executeJavaScript(
+              "[...document.querySelectorAll('#appsGrid .app-card')].find((c) => c.textContent.includes('Voice'))?.click()"
+            );
+            await new Promise((r) => setTimeout(r, 1200));
+            const imgV = await win.webContents.capturePage();
+            const voicePath = `${SHOT_PREFIX}-voice.png`;
+            fs.writeFileSync(voicePath, imgV.toPNG());
+            console.log(`[shot] wrote ${voicePath}`);
           }
         }
       } catch (e) {
@@ -240,6 +252,13 @@ if (!gotLock) {
 } else {
   app.on("ready", async () => {
     appMenuOff();
+    // Voice app: allow microphone (push-to-talk) + notifications, deny the rest.
+    try {
+      session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) =>
+        cb(permission === "media" || permission === "notifications"));
+      session.defaultSession.setPermissionCheckHandler((_wc, permission) =>
+        permission === "media" || permission === "notifications");
+    } catch (e) { console.log(`[permissions] setup failed: ${e.message}`); }
     if (CFG.embeddedServer) {
       startEmbeddedServer();
       const up = await waitForPortal();

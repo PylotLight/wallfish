@@ -105,6 +105,7 @@ interface Settings {
   news_feeds: { label: string; url: string }[];
   weather_location: { latitude: number; longitude: number; label: string; timezone?: string };
   apps_enabled: Record<string, boolean>;
+  voice: { whisper_base_url: string; tts_base_url: string; tts_voice: string; ollama_base_url: string; ollama_model: string; wake_word: string };
   chat: { telegram_bot_token: string; telegram_chat_id: string; discord_webhook_url: string; discord_bot_token: string; discord_channel_id: string };
   tv: { enabled: boolean; ip: string; mac: string; port: number };
   update: { manifest_url: string };
@@ -124,7 +125,13 @@ const settings: Settings = {
     latitude: CONFIG.weather?.latitude ?? -37.8136, longitude: CONFIG.weather?.longitude ?? 144.9631,
     label: CONFIG.weather?.label || "", timezone: CONFIG.weather?.timezone || "Australia/Melbourne",
   },
-  apps_enabled: { notes: true, japanese: true, maps: false, chat: false, ai: false },
+  apps_enabled: { notes: true, japanese: true, voice: true, maps: false, chat: false, ai: false },
+  voice: {
+    whisper_base_url: "", // e.g. http://nas:8000/v1 (faster-whisper-server, OpenAI-compatible)
+    tts_base_url: "http://kokoros-service.default.svc.cluster.local:3000/v1",
+    tts_voice: "af_heart",
+    ollama_base_url: "", ollama_model: "llama3.2:3b", wake_word: "portal",
+  },
   chat: { telegram_bot_token: "", telegram_chat_id: "", discord_webhook_url: "", discord_bot_token: "", discord_channel_id: "" },
   tv: { enabled: false, ip: "", mac: "", port: 8001 },
   update: { manifest_url: "" },
@@ -167,6 +174,11 @@ function mergeSettings(p: any): void {
     if (p.tv.port !== undefined) settings.tv.port = clamp(p.tv.port, 1, 65535, settings.tv.port);
   }
   if (p.update && typeof p.update.manifest_url === "string") settings.update.manifest_url = p.update.manifest_url.trim();
+  if (p.voice && typeof p.voice === "object") {
+    for (const k of Object.keys(settings.voice) as (keyof typeof settings.voice)[]) {
+      if (typeof p.voice[k] === "string") settings.voice[k] = p.voice[k].trim();
+    }
+  }
 }
 mergeSettings(persistedSettings.settings || {});
 if (persistedSettings.idle_seconds) settings.idle_seconds = Math.max(5, Math.min(3600, persistedSettings.idle_seconds));
@@ -867,7 +879,104 @@ const STATIC_FILES: Record<string, string> = {
   "/style.css": styleCssFile as unknown as string,
 };
 
+function executeDevicePower(dev: Device, on: boolean): void {
+  if (dev.type === "lifx") void lifxSetPower(dev, on, 400);
+  else if (dev.command_topic) publish(dev.command_topic, on ? (dev.payload_on || "ON") : (dev.payload_off || "OFF"));
+  dev.on = on;
+  state.version++;
+}
+function executeDeviceBrightness(dev: Device, brightPct: number): void {
+  if (dev.type === "lifx") void lifxSetColor(dev, dev.hue || 0, dev.saturation_pct || 0, brightPct, dev.kelvin || 2700, 400);
+  dev.on = true;
+  dev.brightness_pct = brightPct;
+  state.version++;
+}
+function findDeviceByText(lower: string): Device | undefined {
+  return [...devices.values()].find((d) =>
+    lower.includes(d.name.toLowerCase()) || lower.includes(d.id.replace(/_/g, " ")));
+}
+async function voiceChat(textRaw: string): Promise<any> {
+  const text = String(textRaw || "").trim();
+  const lower = text.toLowerCase();
+  state.last_touch = Math.floor(Date.now() / 1000);
+  if (!text) return { reply: "I didn't catch that.", intent: null, executed: false, source: "help" };
+  if (/\b(what time|current time|time is it)\b/.test(lower)) {
+    return { reply: `It's ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`,
+             intent: { action: "time" }, executed: true, source: "deterministic" };
+  }
+  if (/weather/.test(lower) && weather.data) {
+    const w = weather.data;
+    return { reply: `${w.label || "Clear"} now at ${Math.round(w.temp_c)} degrees. High ${Math.round(w.max_c)}${w.min_c != null ? `, low ${Math.round(w.min_c)}` : ""}.`,
+             intent: { action: "weather" }, executed: true, source: "deterministic" };
+  }
+  if (/(all lights|everything).*(on|off)/.test(lower)) {
+    const on = /\bon\b/.test(lower) && !/\boff\b/.test(lower.split("off").pop() || "");
+    const wantOn = lower.includes(" on") && !lower.includes("off");
+    const targets = [...devices.values()].filter((d) => d.type === "lifx" || d.type === "switch");
+    for (const d of targets) executeDevicePower(d, wantOn);
+    return { reply: `${targets.length} lights ${wantOn ? "on" : "off"}.`,
+             intent: { action: "set_power", scope: "all", on: wantOn }, executed: true, source: "deterministic" };
+    void on;
+  }
+  const dev = findDeviceByText(lower);
+  const brightMatch = lower.match(/(?:dim|set|brightness).*?(\d{1,3})\s*(%|percent)?/);
+  if (dev && brightMatch && !/turn (on|off)/.test(lower)) {
+    const v = Math.max(1, Math.min(100, parseInt(brightMatch[1], 10)));
+    executeDeviceBrightness(dev, v);
+    return { reply: `${dev.name} to ${v} percent.`, intent: { action: "set_brightness", device: dev.id, value: v }, executed: true, source: "deterministic" };
+  }
+  if (dev && (/\bturn on\b|\bswitch on\b|\bon\b/.test(lower) || /\bturn off\b|\bswitch off\b|\boff\b/.test(lower))) {
+    const on = !/\boff\b/.test(lower);
+    executeDevicePower(dev, on);
+    return { reply: `${dev.name} ${on ? "on" : "off"}.`, intent: { action: "set_power", device: dev.id, on }, executed: true, source: "deterministic" };
+  }
+  // Open-ended: small decision model on the NAS (Ollama), constrained to a JSON intent.
+  const ollama = settings.voice.ollama_base_url;
+  if (ollama) {
+    try {
+      const deviceList = [...devices.values()].map((d) => ({ id: d.id, name: d.name, type: d.type, room: d.room, on: d.on }));
+      const prompt = "You are a home-automation intent parser. Devices: " + JSON.stringify(deviceList) + ". " +
+        "Reply with ONLY JSON: {\"reply\": \"short spoken reply\", \"action\": \"set_power\"|\"set_brightness\"|null, \"device\": \"<device id or null>\", \"on\": true|false|null, \"value\": number|null}. " +
+        "Use action null for general questions and answer briefly in reply.";
+      const res = await fetch(`${ollama.replace(/\/$/, "")}/api/chat`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: settings.voice.ollama_model || "llama3.2:3b", stream: false, format: "json",
+          messages: [{ role: "system", content: prompt }, { role: "user", content: text }] }),
+      });
+      const j: any = await res.json();
+      const content = String(j?.message?.content || "");
+      const parsed = JSON.parse(content.slice(content.indexOf("{"), content.lastIndexOf("}") + 1));
+      const target = parsed.device ? devices.get(String(parsed.device)) : undefined;
+      let executed = false;
+      if (target && parsed.action === "set_power") { executeDevicePower(target, Boolean(parsed.on)); executed = true; }
+      else if (target && parsed.action === "set_brightness") { executeDeviceBrightness(target, Number(parsed.value || 50)); executed = true; }
+      return { reply: String(parsed.reply || "Done."), intent: parsed, executed, source: "ollama" };
+    } catch (e) {
+      logEvent(`voice decision model failed: ${e}`);
+    }
+  }
+  return { reply: "I can control lights — try 'turn on Living Room' or 'dim Bedroom to 30 percent'. Configure a decision model in Settings for open questions.",
+           intent: null, executed: false, source: "help" };
+}
+
 async function handlePost(path: string, req: Request): Promise<Response> {
+  if (path === "/api/voice/transcribe") {
+    if (!settings.voice.whisper_base_url) {
+      return jsonRes({ ok: false, configured: false, error: "Whisper not configured (Settings → Voice)" });
+    }
+    try {
+      const form = await req.formData();
+      const file = form.get("file") as Blob | null;
+      if (!file) return jsonRes({ ok: false, error: "no audio file" });
+      const fwd = new FormData();
+      fwd.append("file", file, "audio.webm");
+      fwd.append("model", "whisper-1");
+      const res = await fetch(`${settings.voice.whisper_base_url.replace(/\/$/, "")}/audio/transcriptions`,
+        { method: "POST", body: fwd });
+      const j: any = await res.json().catch(() => ({}));
+      return jsonRes({ ok: res.ok, configured: true, text: j.text || "", error: j.error?.message || "" });
+    } catch (e) { return jsonRes({ ok: false, error: String(e) }); }
+  }
   let data: any = {};
   try { data = await req.json(); } catch { data = {}; }
 
@@ -1050,6 +1159,20 @@ async function handlePost(path: string, req: Request): Promise<Response> {
     } finally {
       updateState.applying = false;
     }
+  } else if (path === "/api/voice/speak") {
+    const base = settings.voice.tts_base_url;
+    if (!base) return jsonRes({ ok: false, error: "TTS not configured (Settings → Voice)" });
+    try {
+      const res = await fetch(`${base.replace(/\/$/, "")}/audio/speech`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "kokoro", voice: settings.voice.tts_voice || "af_heart",
+                               input: String(data.text || "").slice(0, 500), response_format: "wav" }),
+      });
+      if (!res.ok) return jsonRes({ ok: false, error: `TTS HTTP ${res.status}` });
+      return new Response(await res.arrayBuffer(), { headers: { "Content-Type": "audio/wav" } });
+    } catch (e) { return jsonRes({ ok: false, error: String(e) }); }
+  } else if (path === "/api/voice/chat") {
+    return jsonRes(await voiceChat(String(data.text || "")));
   } else if (path === "/api/mode") {
     if (["art", "dashboard", "off"].includes(data.mode)) {
       state.manual_off = data.mode === "off";

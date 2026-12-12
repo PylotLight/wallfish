@@ -41,6 +41,13 @@ restarting the server restores settings and art.
 **Exit:** 7-day unattended run; walk-up→art and tap→controls feel instant;
 panel blanks/unblanks reliably from portal mode changes.
 
+## Phase 2.5 — Voice (NAS AI)
+
+- ✅ v1 push-to-talk: mic → Whisper proxy → deterministic intent → Kokoro speech (browser TTS fallback)
+- 🔜 Deploy faster-whisper + a small Ollama decision model on the NAS/cluster; scale `kokoros-tts` up as the default TTS
+- 🔜 Wake-word path: ESP32 satellite (Wyoming) or openWakeWord on-panel; hands-free in art mode
+- 🔜 Multi-step commands with confirmation for anything lock-like; voice in the art overlay (hold-to-talk)
+
 ## Phase 3 — Real automation breadth
 
 - ESPHome mmWave presence sensor at the panel (replaces simulation buttons).
@@ -77,6 +84,10 @@ panel blanks/unblanks reliably from portal mode changes.
 - E-ink art/status node (Seeed E1004 class) in a hallway: zero-power face,
   15-min status refreshes via the same portal/MQTT.
 - Generative art mode (WebGL/Canvas shaders) for the LCD panel.
+- AI image generation via ComfyUI on a NAS GPU (≥8 GB VRAM; SDXL ~8 s warm
+  1024² on a 3090-class card, Flux fp8 ~80 s on 12 GB) → generated pieces
+  join the art rotation. Parked until such a GPU exists on the LAN —
+  Radxa/Surface Book/cluster node can't do this credibly today.
 - Voice satellite (ESPHome wake-word) feeding the same MQTT topics.
 - Second small touch panel (bedroom) reusing the central portal.
 
