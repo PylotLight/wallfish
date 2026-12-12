@@ -187,16 +187,23 @@ function createWindow() {
         fs.mkdirSync(path.dirname(path.resolve(artPath)), { recursive: true });
         fs.writeFileSync(artPath, img.toPNG());
         console.log(`[shot] wrote ${artPath}`);
-        await win.webContents.executeJavaScript(
+        const tapStage = () => win.webContents.executeJavaScript(
           "document.querySelector('#stage')?.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))"
         );
+        await tapStage(); // first tap: art overlay (quick lights)
+        await new Promise((r) => setTimeout(r, 1200));
+        const imgOv = await win.webContents.capturePage();
+        const ovPath = `${SHOT_PREFIX}-overlay.png`;
+        fs.writeFileSync(ovPath, imgOv.toPNG());
+        console.log(`[shot] wrote ${ovPath}`);
+        await tapStage(); // second tap: controls
         await new Promise((r) => setTimeout(r, 2500));
         const img2 = await win.webContents.capturePage();
         const dashPath = `${SHOT_PREFIX}-dash.png`;
         fs.writeFileSync(dashPath, img2.toPNG());
         console.log(`[shot] wrote ${dashPath}`);
-        // Exercise dock navigation explicitly (status + settings pages).
-        for (const page of ["status", "settings"]) {
+        // Exercise dock navigation explicitly (status, settings, apps, notes).
+        for (const page of ["status", "settings", "apps"]) {
           await win.webContents.executeJavaScript(
             `document.querySelector('#dashMode [data-nav="${page}"]')?.click()`
           );
@@ -205,6 +212,16 @@ function createWindow() {
           const pagePath = `${SHOT_PREFIX}-${page}.png`;
           fs.writeFileSync(pagePath, imgP.toPNG());
           console.log(`[shot] wrote ${pagePath}`);
+          if (page === "apps") {
+            await win.webContents.executeJavaScript(
+              "document.querySelector('[data-app-open=\"notes\"]')?.click() || document.querySelector('#appsGrid .app-card')?.click()"
+            );
+            await new Promise((r) => setTimeout(r, 1500));
+            const imgN = await win.webContents.capturePage();
+            const notesPath = `${SHOT_PREFIX}-notes.png`;
+            fs.writeFileSync(notesPath, imgN.toPNG());
+            console.log(`[shot] wrote ${notesPath}`);
+          }
         }
       } catch (e) {
         console.error("[shot] failed:", e);
@@ -243,6 +260,21 @@ if (!gotLock) {
     powerMonitor.on("resume", () => {
       console.log("[power] system resumed; reloading portal");
       if (win && !win.isDestroyed()) win.loadURL(portalLoadUrl()).catch(() => {});
+    });
+
+    // AI-search / signed-in Maps popup: separate window with a persistent
+    // session partition so logins survive (sites refuse to be iframed).
+    ipcMain.on("open-external-window", (_e, url) => {
+      try {
+        const u = new URL(String(url));
+        if (u.protocol !== "https:" && u.protocol !== "http:") return;
+        const popup = new BrowserWindow({
+          width: 1180, height: 820, autoHideMenuBar: true, backgroundColor: "#111111",
+          webPreferences: { partition: "persist:ai-browser", sandbox: true, contextIsolation: true, nodeIntegration: false },
+        });
+        popup.setMenuBarVisibility(false);
+        popup.loadURL(u.toString()).catch(() => {});
+      } catch (e) { console.log(`[open-window] refused: ${e.message}`); }
     });
 
     ipcMain.on("wall-touch", (_e, source) => {

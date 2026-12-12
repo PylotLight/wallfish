@@ -64,8 +64,10 @@ embedded = standalone panel, works with only the LAN broker reachable.
 ## Protocols & topics
 
 - **HTTP/JSON** (portal): `GET /api/state` (full snapshot: mode, presence,
-  devices, sensors, weather, news, events), `GET /api/artlist`,
-  `POST /api/*` for events. Polling today; SSE/WebSocket push is planned.
+  devices, sensors, weather, news, events, settings, tv_on, update),
+  `GET /api/artlist|notes|chat/telegram|chat/discord`,
+  `POST /api/*` for touch (intent overlay|controls), settings, notes,
+  chat sends, update check/apply. Polling today; SSE/WebSocket push is planned.
 - **MQTT** (broker `mosquitto:1883`):
   - Server publishes retained state under `wallportal/*` (mode, presence,
     last_touch_epoch, idle_seconds, activity) and per-device state topics.
@@ -109,3 +111,7 @@ rather than the raw LoadBalancer ports.
 - Demo content remains: thermostat tile + living-temp sensor are MQTT-fed
   pattern examples; camera tile is a placeholder (real: WebRTC/go2rtc).
 - No auth, no TLS. (UI settings persistence exists — see Configuration.)
+- TV auto-dim is a **parked stub**: an off-by-default TCP probe
+  (`settings.tv`) dims the stage when a configured TV IP answers. Proper
+  detection (SSDP/UPnP, router ARP/DHCP leases, CEC) needs the TV's
+  make/model confirmed first — deliberately not guessed at.

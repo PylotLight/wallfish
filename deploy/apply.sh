@@ -14,6 +14,7 @@ kubectl create configmap kiosk-sim-app -n "$NS" \
   --from-file=app.js=portal/app.js \
   --from-file=style.css=portal/style.css \
   --from-file=portal.json=portal/portal.json \
+  --from-file=package.json=portal/package.json \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 kubectl apply -f deploy/k8s/base.yaml

@@ -29,6 +29,11 @@ const ICON_PATHS = {
   moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
   activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+  note: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>',
+  book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
+  pin: '<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
+  chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  sparkles: '<path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
   dot: '<circle cx="12" cy="12" r="3.2"/>',
 };
 function iconSvg(name) {
@@ -45,7 +50,7 @@ syncPanelOnly();
 document.addEventListener("fullscreenchange", syncPanelOnly);
 
 // Client-side UI prefs (persisted in localStorage; server persists idle/art-interval).
-const uiPrefs = { mat: false, weather: true, news: true };
+const uiPrefs = { mat: false };
 try { Object.assign(uiPrefs, JSON.parse(localStorage.getItem("wallportal-prefs") || "{}")); } catch { /* defaults */ }
 function saveUiPrefs() { try { localStorage.setItem("wallportal-prefs", JSON.stringify(uiPrefs)); } catch { /* private mode */ } }
 function applyUiPrefs() {
@@ -53,13 +58,7 @@ function applyUiPrefs() {
   const m1 = $("#matChk"), m2 = $("#setMat");
   if (m1) m1.checked = uiPrefs.mat;
   if (m2) m2.checked = uiPrefs.mat;
-  const wx = document.querySelector(".art-weather");
-  if (wx) wx.style.display = uiPrefs.weather ? "" : "none";
-  const nw = $("#newsBox");
-  if (nw) nw.style.display = uiPrefs.news ? "" : "none";
-  const sw = $("#setWeather"), sn = $("#setNews");
-  if (sw) sw.checked = uiPrefs.weather;
-  if (sn) sn.checked = uiPrefs.news;
+  // Weather/news visibility is server settings now (see applyServerSettings).
 }
 
 const stage = $("#stage");
@@ -81,8 +80,15 @@ function renderView() {
   $("#artMode").hidden = !(serverMode !== "off" && showArt);
   $("#offMode").hidden = serverMode !== "off";
   $("#dashMode").hidden = !(serverMode === "dashboard" && !showArt);
-  for (const p of ["controls", "status", "settings"]) {
-    $("#page-" + p).hidden = r !== p;
+  for (const p of ["controls", "status", "settings", "apps", "app-notes", "app-japanese", "app-maps", "app-chat", "app-ai"]) {
+    const el = $("#page-" + p);
+    if (el) el.hidden = r !== p;
+  }
+  if (r !== renderView._prev) {
+    if (r === "app-notes") loadNotes();
+    if (r === "app-japanese") renderJapanese();
+    if (r === "app-chat") loadChat();
+    renderView._prev = r;
   }
   document.querySelectorAll("[data-nav]").forEach((b) => b.classList.toggle("active", b.dataset.nav === r));
 }
@@ -98,14 +104,87 @@ function applyPresenceUI(on) {
   $("#presenceBtn").textContent = on ? "Simulate: person leaves" : "Simulate: someone walks up";
 }
 
-// --- touch: renderer -> portal server (+ Electron main via preload when present)
-function onTouch(source) {
+// --- touch: first tap on art shows the overlay; second tap goes to controls.
+// Server stays in art mode for overlay taps (intent:"overlay"); only the
+// controls intent switches mode. Overlay auto-hides after the configured idle.
+let overlayShown = false;
+let overlayTimer = null;
+function showOverlay() {
+  overlayShown = true;
+  const ov = $("#artOverlay");
+  if (ov) ov.hidden = false;
+  resetOverlayTimer();
+}
+function hideOverlay() {
+  overlayShown = false;
+  const ov = $("#artOverlay");
+  if (ov) ov.hidden = true;
+  if (overlayTimer) { clearTimeout(overlayTimer); overlayTimer = null; }
+}
+function resetOverlayTimer() {
+  if (overlayTimer) clearTimeout(overlayTimer);
+  const sec = serverState?.settings?.overlay_idle_seconds || 12;
+  overlayTimer = setTimeout(hideOverlay, sec * 1000);
+}
+function onTouch(source, ev) {
   try { window.kioskAPI?.touch?.(source); } catch (e) { /* browser-only */ }
+  const inOverlay = Boolean(ev?.target?.closest?.("#artOverlay"));
+  if (serverMode === "art") {
+    if (inOverlay) {
+      resetOverlayTimer();
+      post("/api/touch", { source, intent: "overlay" });
+      return;
+    }
+    if (!overlayShown) {
+      showOverlay();
+      post("/api/touch", { source, intent: "overlay" });
+      return;
+    }
+    hideOverlay();
+    if (route() === "art") location.hash = "#/controls";
+    renderView();
+    post("/api/touch", { source, intent: "controls" });
+    return;
+  }
   if (route() === "art") location.hash = "#/controls";
   renderView();
-  post("/api/touch", { source });
+  post("/api/touch", { source, intent: "controls" });
 }
-stage.addEventListener("pointerdown", () => onTouch("pointer"));
+stage.addEventListener("pointerdown", (e) => onTouch("pointer", e));
+
+// Quick light toggles inside the art overlay (real LIFX devices, icon + state).
+let quickSig = "";
+function updateQuickLights(s) {
+  const lifx = (s.devices || []).filter((d) => d.type === "lifx");
+  const sig = lifx.map((d) => d.id).join(",");
+  const wrap = $("#quickLights");
+  if (!wrap) return;
+  if (sig !== quickSig) {
+    quickSig = sig;
+    wrap.innerHTML = "";
+    for (const d of lifx) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "quick-light";
+      b.dataset.quick = d.id;
+      b.innerHTML = `${iconSvg(d.icon)}<span>${d.name}</span><span class="ql-state"></span>`;
+      b.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const cur = (serverState?.devices || []).find((x) => x.id === d.id);
+        await post("/api/light", { id: d.id, on: !(cur?.on === true) });
+        poll();
+      });
+      wrap.appendChild(b);
+    }
+  }
+  for (const d of lifx) {
+    const el = document.querySelector(`[data-quick="${d.id}"]`);
+    if (!el) continue;
+    el.classList.toggle("on", Boolean(d.on));
+    const st = el.querySelector(".ql-state");
+    if (st) st.textContent = d.available ? `${d.on ? "on" : "off"} · ${d.brightness_pct ?? "--"}%` : "unreachable";
+  }
+}
 document.addEventListener("keydown", (e) => {
   if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
   if (e.key.toLowerCase() === "p") setPresence(!presence);
@@ -274,8 +353,51 @@ $("#setIdle").addEventListener("change", async (e) => {
   poll();
 });
 $("#setMat").addEventListener("change", (e) => { uiPrefs.mat = e.target.checked; saveUiPrefs(); applyUiPrefs(); });
-$("#setWeather").addEventListener("change", (e) => { uiPrefs.weather = e.target.checked; saveUiPrefs(); applyUiPrefs(); });
-$("#setNews").addEventListener("change", (e) => { uiPrefs.news = e.target.checked; saveUiPrefs(); applyUiPrefs(); });
+const postSettings = (patch) => post("/api/settings", { settings: patch });
+$("#setWeather").addEventListener("change", (e) => postSettings({ weather_enabled: e.target.checked }));
+$("#setNews").addEventListener("change", (e) => postSettings({ news_enabled: e.target.checked }));
+$("#setClock24").addEventListener("change", (e) => postSettings({ clock_24h: e.target.checked }));
+$("#setDensity").addEventListener("change", (e) => postSettings({ ui_density: e.target.value }));
+$("#setAccent").addEventListener("change", (e) => postSettings({ accent: e.target.value }));
+$("#setOverlayIdle").addEventListener("change", (e) => postSettings({ overlay_idle_seconds: parseInt(e.target.value, 10) }));
+$("#setArtSource").addEventListener("change", (e) => postSettings({ art_source: e.target.value }));
+$("#setStudyCount").addEventListener("change", (e) => postSettings({ study_count: parseInt(e.target.value, 10) }));
+$("#setWxSave").addEventListener("click", () => postSettings({
+  weather_location: {
+    label: $("#setWxLabel").value.trim(),
+    latitude: parseFloat($("#setWxLat").value), longitude: parseFloat($("#setWxLon").value),
+  },
+}));
+$("#setFeedsSave").addEventListener("click", () => {
+  const feeds = $("#setNewsFeeds").value.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
+    const [label, url] = l.split("|").map((x) => (x || "").trim());
+    return url ? { label: label || url, url } : { label: l, url: l };
+  }).filter((f) => /^https?:\/\//.test(f.url));
+  postSettings({ news_feeds: feeds });
+});
+document.querySelectorAll(".app-toggle").forEach((el) => {
+  el.addEventListener("change", () => postSettings({ apps_enabled: { [el.dataset.app]: el.checked } }));
+});
+const chatField = (sel, key) => $(sel)?.addEventListener("change", (e) => postSettings({ chat: { [key]: e.target.value } }));
+chatField("#setTgToken", "telegram_bot_token");
+chatField("#setTgChat", "telegram_chat_id");
+chatField("#setDcWebhook", "discord_webhook_url");
+chatField("#setDcBotToken", "discord_bot_token");
+chatField("#setDcChannel", "discord_channel_id");
+const saveTv = () => postSettings({ tv: {
+  enabled: $("#setTvEnabled").checked, ip: $("#setTvIp").value.trim(),
+  mac: $("#setTvMac").value.trim(), port: parseInt($("#setTvPort").value, 10) || 8001,
+} });
+$("#setTvEnabled").addEventListener("change", saveTv);
+$("#setTvIp").addEventListener("change", saveTv);
+$("#setTvMac").addEventListener("change", saveTv);
+$("#setTvPort").addEventListener("change", saveTv);
+$("#setUpdateUrl").addEventListener("change", (e) => postSettings({ update: { manifest_url: e.target.value.trim() } }));
+$("#setUpdateCheck").addEventListener("click", async () => {
+  $("#setUpdateStatus").textContent = "Checking…";
+  await post("/api/update/check", {});
+  poll();
+});
 $("#setArtInterval").addEventListener("change", async (e) => {
   await post("/api/art-interval", { seconds: parseInt(e.target.value, 10) });
   poll();
@@ -365,6 +487,7 @@ async function initArt() {
 
 // News ticker (art overlay)
 function rotateNews() {
+  if (serverState?.settings?.news_enabled === false) { const b = $("#newsBox"); if (b) b.hidden = true; return; }
   const items = serverState?.news || [];
   const box = $("#newsBox");
   if (!items.length) { box.hidden = true; return; }
@@ -383,10 +506,11 @@ function rotateNews() {
 // Clock + countdown + weather text; transitions are the server's job now.
 function tick() {
   const now = new Date();
-  const hhmm = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const hourCycle = serverState?.settings?.clock_24h ? "h23" : undefined;
+  const hhmm = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle });
   $("#artClock").textContent = hhmm; $("#offClock").textContent = hhmm;
   $("#artDate").textContent = now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
-  $("#dashClock").textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  $("#dashClock").textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle });
   if (serverState) {
     const idleFor = Math.max(0, serverState.server_time - (serverState.last_touch || serverState.server_time));
     $("#idleChip").textContent = `idle ${idleFor}s / ${serverState.idle_seconds}s → art`;
@@ -399,6 +523,81 @@ function tick() {
     }
   }
 }
+
+const ACCENTS = { green: "#7ee2a8", amber: "#ffd479", blue: "#79c7ff", pink: "#ff9ecb" };
+function applyServerSettings(s) {
+  const st = s.settings;
+  if (!st) return;
+  const focused = document.activeElement;
+  const setVal = (sel, val) => { const el = $(sel); if (el && focused !== el && val !== undefined && val !== null) el.value = String(val); };
+  const setChk = (sel, val) => { const el = $(sel); if (el && focused !== el) el.checked = Boolean(val); };
+  setChk("#setWeather", st.weather_enabled);
+  setChk("#setNews", st.news_enabled);
+  setChk("#setClock24", st.clock_24h);
+  setVal("#setArtSource", st.art_source);
+  setVal("#setOverlayIdle", st.overlay_idle_seconds);
+  setVal("#setDensity", st.ui_density);
+  setVal("#setAccent", st.accent);
+  setVal("#setStudyCount", st.study_count);
+  if (st.weather_location) {
+    setVal("#setWxLabel", st.weather_location.label);
+    setVal("#setWxLat", st.weather_location.latitude);
+    setVal("#setWxLon", st.weather_location.longitude);
+  }
+  const feedsEl = $("#setNewsFeeds");
+  if (feedsEl && focused !== feedsEl && Array.isArray(st.news_feeds)) {
+    feedsEl.value = st.news_feeds.map((f) => `${f.label} | ${f.url}`).join("\n");
+  }
+  document.querySelectorAll(".app-toggle").forEach((el) => {
+    if (focused !== el) el.checked = Boolean(st.apps_enabled?.[el.dataset.app]);
+  });
+  if (st.chat) {
+    const tg = $("#setTgToken"); if (tg && focused !== tg) tg.placeholder = st.chat.telegram_configured ? "Telegram token configured ✓ (blank = keep)" : "Telegram bot token";
+    const dw = $("#setDcWebhook"); if (dw && focused !== dw) dw.placeholder = st.chat.discord_webhook_configured ? "Discord webhook configured ✓ (blank = keep)" : "Discord webhook URL (send-only)";
+    const db = $("#setDcBotToken"); if (db && focused !== db) db.placeholder = st.chat.discord_bot_configured ? "Discord bot token configured ✓ (blank = keep)" : "Discord bot token (read + send)";
+    setVal("#setTgChat", st.chat.telegram_chat_id);
+    setVal("#setDcChannel", st.chat.discord_channel_id);
+  }
+  if (st.tv) {
+    setChk("#setTvEnabled", st.tv.enabled);
+    setVal("#setTvIp", st.tv.ip); setVal("#setTvMac", st.tv.mac); setVal("#setTvPort", st.tv.port);
+  }
+  if (st.update) setVal("#setUpdateUrl", st.update.manifest_url);
+  // Visual application.
+  document.querySelector("#stage")?.style.setProperty("--accent", ACCENTS[st.accent] || ACCENTS.green);
+  document.body.classList.toggle("compact", st.ui_density === "compact");
+  const wx = $("#artWeatherBox");
+  if (wx) wx.style.display = st.weather_enabled === false ? "none" : "";
+  document.body.classList.toggle("dimmed", Boolean(st.tv?.enabled && s.tv_on === true));
+  // Update banner + settings status.
+  const upd = s.update || {};
+  const banner = $("#updateBanner");
+  const dismissed = (() => { try { return localStorage.getItem("wallportal-update-dismissed"); } catch { return null; } })();
+  if (banner) {
+    if (upd.available && upd.latest?.version && dismissed !== upd.latest.version) {
+      $("#updateText").textContent = `Update available: v${upd.latest.version}${upd.latest.notes ? " — " + upd.latest.notes : ""}`;
+      banner.hidden = false;
+    } else banner.hidden = true;
+  }
+  const ust = $("#setUpdateStatus");
+  if (ust && focused !== ust) {
+    ust.textContent = !upd.configured ? "No update source configured"
+      : upd.available ? `v${upd.latest.version} available`
+      : upd.error ? `check failed: ${upd.error}`
+      : upd.checked_at ? "Up to date ✓" : "—";
+  }
+}
+$("#updateLaterBtn")?.addEventListener("click", () => {
+  try { localStorage.setItem("wallportal-update-dismissed", serverState?.update?.latest?.version || ""); } catch {}
+  const b = $("#updateBanner"); if (b) b.hidden = true;
+});
+$("#updateNowBtn")?.addEventListener("click", async () => {
+  const t = $("#updateText");
+  if (t) t.textContent = "Updating…";
+  const r = await post("/api/update/apply", {});
+  if (t) t.textContent = r?.ok ? "Updated — restarting…" : `Update failed: ${r?.error || "see portal log"}`;
+  if (r?.ok) setTimeout(() => location.reload(), 3000);
+});
 
 async function poll() {
   try { serverState = await (await fetch("/api/state")).json(); } catch { return; }
@@ -422,10 +621,320 @@ async function poll() {
     if (sel && [...sel.options].some((o) => o.value === String(artIntervalSec))) sel.value = String(artIntervalSec);
   }
   updateTiles(serverState);
+  updateQuickLights(serverState);
+  applyServerSettings(serverState);
+  renderApps(serverState);
+  if (route() === "app-chat" && Date.now() - lastChatLoad > 8000) loadChat();
   if (serverState.news?.length && $("#newsTitle").textContent === "—") rotateNews();
   if (route() === "status") renderStatus(serverState);
   if (serverState.events) $("#log").innerHTML = serverState.events.map((e) => `<li>${e.replace(/</g, "&lt;")}</li>`).join("");
 }
+
+// ------------------------------------------------------------- mini apps
+const APPS = [
+  { id: "notes", name: "Notes", icon: "note", desc: "Scratch pad with on-screen keyboard" },
+  { id: "japanese", name: "Japanese", icon: "book", desc: "Daily kanji + kana study" },
+  { id: "maps", name: "Maps", icon: "pin", desc: "Google Maps, large-screen" },
+  { id: "chat", name: "Chat", icon: "chat", desc: "Telegram / Discord updates" },
+  { id: "ai", name: "AI search", icon: "sparkles", desc: "Ask AI in a popup window" },
+];
+let appsSig = "";
+function renderApps(s) {
+  const en = s.settings?.apps_enabled || {};
+  const sig = APPS.map((a) => `${a.id}:${en[a.id] ? 1 : 0}`).join(",");
+  if (sig === appsSig) return;
+  appsSig = sig;
+  const grid = $("#appsGrid");
+  if (!grid) return;
+  grid.innerHTML = "";
+  for (const app of APPS) {
+    const enabled = Boolean(en[app.id]);
+    const el = document.createElement(enabled ? "button" : "div");
+    el.className = "app-card" + (enabled ? "" : " disabled");
+    if (enabled) el.type = "button";
+    el.innerHTML = `${iconSvg(app.icon)}<span class="app-name">${app.name}</span><span class="app-desc">${enabled ? app.desc : "Disabled — enable in Settings"}</span>`;
+    if (enabled) el.addEventListener("click", () => { location.hash = `#/app-${app.id}`; renderView(); });
+    grid.appendChild(el);
+  }
+}
+
+// --- Notes (server-persisted)
+let notesCache = [];
+let currentNoteId = null;
+async function loadNotes() {
+  try { notesCache = await (await fetch("/api/notes")).json(); } catch { notesCache = []; }
+  renderNotesList();
+}
+function renderNotesList() {
+  const wrap = $("#notesList");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  for (const n of notesCache) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "note-item" + (n.id === currentNoteId ? " active" : "");
+    b.textContent = n.title || "Untitled";
+    b.addEventListener("click", () => {
+      currentNoteId = n.id;
+      $("#noteTitle").value = n.title;
+      $("#noteBody").value = n.body;
+      renderNotesList();
+    });
+    wrap.appendChild(b);
+  }
+}
+$("#noteNew")?.addEventListener("click", () => {
+  currentNoteId = null;
+  $("#noteTitle").value = ""; $("#noteBody").value = "";
+  renderNotesList();
+});
+$("#noteSave")?.addEventListener("click", async () => {
+  const r = await post("/api/notes", {
+    id: currentNoteId, title: $("#noteTitle").value.trim() || "Untitled", body: $("#noteBody").value,
+  });
+  if (r?.notes) {
+    notesCache = r.notes;
+    const saved = notesCache.find((n) => n.title === $("#noteTitle").value.trim());
+    if (saved) currentNoteId = saved.id;
+    renderNotesList();
+  }
+});
+$("#noteDelete")?.addEventListener("click", async () => {
+  if (!currentNoteId) return;
+  const r = await post("/api/notes/delete", { id: currentNoteId });
+  if (r?.notes) notesCache = r.notes;
+  currentNoteId = null;
+  $("#noteTitle").value = ""; $("#noteBody").value = "";
+  renderNotesList();
+});
+
+// --- Japanese study (kana chart + daily kanji, seeded by date)
+const HIRAGANA = "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん";
+const KATAKANA = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン";
+const ROMAJI = "a i u e o|ka ki ku ke ko|sa shi su se so|ta chi tsu te to|na ni nu ne no|ha hi fu he ho|ma mi mu me mo|ya yu yo|ra ri ru re ro|wa wo n"
+  .split("|").flatMap((s) => s.trim().split(/\s+/));
+const KANJI = [
+  ["日", "ニチ / び", "sun · day"], ["月", "ゲツ / つき", "moon · month"], ["火", "カ / ひ", "fire"],
+  ["水", "スイ / みず", "water"], ["木", "モク / き", "tree"], ["金", "キン / かね", "gold · money"],
+  ["土", "ド / つち", "earth"], ["山", "サン / やま", "mountain"], ["川", "セン / かわ", "river"],
+  ["田", "デン / た", "rice field"], ["天", "テン / あめ", "heaven · sky"], ["雨", "ウ / あめ", "rain"],
+  ["電", "デン", "electric"], ["車", "シャ / くるま", "car · vehicle"], ["学", "ガク / まなぶ", "learn"],
+  ["校", "コウ", "school"], ["先", "セン", "before · ahead"], ["生", "セイ / いきる", "life · birth"],
+  ["友", "ユウ / とも", "friend"], ["人", "ジン / ひと", "person"], ["語", "ゴ / かたる", "language"],
+  ["年", "ネン / とし", "year"], ["話", "ワ / はなす", "talk · story"], ["読", "ドク / よむ", "read"],
+  ["聞", "ブン / きく", "listen · hear"], ["見", "ケン / みる", "see"], ["行", "コウ / いく・ゆく", "go"],
+  ["来", "ライ / くる", "come"], ["帰", "キ / かえる", "return home"], ["食", "ショク / たべる", "eat · food"],
+  ["飲", "イン / のむ", "drink"], ["買", "バイ / かう", "buy"], ["売", "バイ / うる", "sell"],
+  ["作", "サク / つくる", "make"], ["会", "カイ / あう", "meet"], ["思", "シ / おもう", "think"],
+  ["考", "コウ / かんがえる", "consider"], ["書", "ショ / かく", "write"], ["字", "ジ", "character"],
+  ["勉", "ベン", "effort · study"], ["強", "キョウ / つよい", "strong"], ["新", "シン / あたらしい", "new"],
+  ["古", "コ / ふるい", "old"], ["高", "コウ / たかい", "tall · expensive"], ["安", "アン / やすい", "cheap · safe"],
+  ["明", "メイ / あかるい", "bright · clear"], ["暗", "アン / くらい", "dark"], ["朝", "チョウ / あさ", "morning"],
+  ["夜", "ヤ / よる・よ", "night"], ["今", "コン / いま", "now"], ["何", "カ / なに", "what"],
+];
+function rng32(seed) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function dailySeed() { const d = new Date(); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); }
+function pickDaily(arr, count, offset) {
+  const rng = rng32(dailySeed() + offset);
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [copy[i], copy[j]] = [copy[j], copy[i]]; }
+  return copy.slice(0, count);
+}
+let jpChartType = "hira";
+function jpProgress() { try { return JSON.parse(localStorage.getItem("jp-progress") || "{}"); } catch { return {}; } }
+function renderJapanese() {
+  const count = serverState?.settings?.study_count || 3;
+  // Kanji cards
+  const wrap = $("#jpKanjiCards");
+  if (wrap) {
+    wrap.innerHTML = "";
+    const prog = jpProgress();
+    for (const [c, read, mean] of pickDaily(KANJI, count, 7)) {
+      const card = document.createElement("div");
+      card.className = "jp-card";
+      card.dataset.kanji = c;
+      const mark = prog[c] ? `<div class="jp-mean">${prog[c] === "known" ? "✓ got it" : "still learning"}</div>` : "";
+      card.innerHTML = `<div class="jp-card-inner">
+        <div class="jp-face jp-front"><span class="jp-char">${c}</span><span class="jp-mean">tap to reveal</span>${mark}</div>
+        <div class="jp-face jp-back"><span class="jp-char" style="font-size:40px">${c}</span><span class="jp-read">${read}</span><span class="jp-mean">${mean}</span>
+        <span class="jp-mark"><button type="button" data-jp-mark="known">Got it</button><button type="button" data-jp-mark="learning">Learning</button></span></div></div>`;
+      wrap.appendChild(card);
+    }
+  }
+  // Today's kana
+  const today = $("#jpKanaToday");
+  if (today) {
+    today.innerHTML = "";
+    const h = pickDaily([...HIRAGANA], 5, 101), k = pickDaily([...KATAKANA], 5, 202);
+    for (const ch of [...h, ...k]) {
+      const idx = (jpChartType === "hira" ? HIRAGANA : KATAKANA).indexOf(ch);
+      const globalIdx = [...HIRAGANA, ...KATAKANA].indexOf(ch);
+      const romaji = ROMAJI[globalIdx < 46 ? globalIdx : globalIdx - 46] || "";
+      const el = document.createElement("div");
+      el.className = "kana-chip";
+      el.innerHTML = `<span class="kana-char">${ch}</span><span class="kana-rom">${romaji}</span>`;
+      today.appendChild(el);
+      void idx;
+    }
+  }
+  renderJpChart();
+}
+function renderJpChart() {
+  const grid = $("#jpChart");
+  if (!grid) return;
+  grid.innerHTML = "";
+  const chars = jpChartType === "hira" ? HIRAGANA : KATAKANA;
+  [...chars].forEach((ch, i) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "kana-cell";
+    b.textContent = ch;
+    b.addEventListener("click", () => {
+      $("#jpDetail").innerHTML = `<span class="jp-char" style="font-size:44px">${ch}</span>
+        <div class="jp-read">${ROMAJI[i] || ""}</div>
+        <div class="jp-mean">${jpChartType === "hira" ? "Hiragana" : "Katakana"} · tap another character</div>`;
+    });
+    grid.appendChild(b);
+  });
+  $("#jpChartH")?.classList.toggle("active", jpChartType === "hira");
+  $("#jpChartK")?.classList.toggle("active", jpChartType === "kata");
+}
+$("#jpChartH")?.addEventListener("click", () => { jpChartType = "hira"; renderJpChart(); });
+$("#jpChartK")?.addEventListener("click", () => { jpChartType = "kata"; renderJpChart(); });
+$("#jpKanjiCards")?.addEventListener("click", (e) => {
+  const markBtn = e.target.closest("[data-jp-mark]");
+  const card = e.target.closest(".jp-card");
+  if (!card) return;
+  if (markBtn) {
+    e.stopPropagation();
+    const prog = jpProgress();
+    prog[card.dataset.kanji] = markBtn.dataset.jpMark;
+    try { localStorage.setItem("jp-progress", JSON.stringify(prog)); } catch {}
+    renderJapanese();
+    return;
+  }
+  card.classList.toggle("flipped");
+});
+
+// --- Maps (embed) + AI search (popup window; Electron keeps the login session)
+function searchMaps(q) {
+  const frame = $("#mapsFrame");
+  if (frame && q) frame.src = `https://www.google.com/maps?q=${encodeURIComponent(q)}&output=embed`;
+}
+$("#mapSearch")?.addEventListener("click", () => searchMaps($("#mapQ").value.trim()));
+$("#mapQ")?.addEventListener("keydown", (e) => { if (e.key === "Enter") searchMaps(e.target.value.trim()); });
+document.querySelectorAll("[data-mapq]").forEach((b) => b.addEventListener("click", () => {
+  $("#mapQ").value = b.dataset.mapq;
+  searchMaps(b.dataset.mapq);
+}));
+const AI_URLS = {
+  perplexity: (q) => `https://www.perplexity.ai/search?q=${encodeURIComponent(q)}`,
+  chatgpt: (q) => `https://chatgpt.com/?q=${encodeURIComponent(q)}`,
+  claude: (q) => `https://claude.ai/new?q=${encodeURIComponent(q)}`,
+  maps: (q) => `https://www.google.com/maps?q=${encodeURIComponent(q)}`,
+};
+document.querySelectorAll("[data-ai]").forEach((b) => b.addEventListener("click", () => {
+  const q = $("#aiQ").value.trim() || "hello";
+  const url = AI_URLS[b.dataset.ai]?.(q);
+  if (!url) return;
+  try {
+    if (window.kioskAPI?.openWindow) window.kioskAPI.openWindow(url);
+    else window.open(url, "_blank", "noopener,noreferrer");
+  } catch { window.open(url, "_blank", "noopener,noreferrer"); }
+}));
+
+// --- Chat (Telegram / Discord via portal server endpoints)
+let chatSource = "telegram";
+let lastChatLoad = 0;
+const escapeHtml = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+async function loadChat() {
+  lastChatLoad = Date.now();
+  const box = $("#chatMessages"), status = $("#chatStatus");
+  if (!box) return;
+  try {
+    const r = await (await fetch(`/api/chat/${chatSource}`)).json();
+    status.textContent = r.error ? `⚠ ${r.error}` : r.send_only ? "Webhook: send-only (no read history)" : "Connected — updating…";
+    box.innerHTML = (r.messages || []).map((m) =>
+      `<div class="chat-msg"><span class="chat-from">${escapeHtml(m.from)}</span><div class="chat-text">${escapeHtml(m.text)}</div></div>`).join("")
+      || `<div class="muted">No messages yet.</div>`;
+    box.scrollTop = box.scrollHeight;
+  } catch (e) {
+    status.textContent = `Chat load failed: ${e}`;
+  }
+  document.querySelectorAll("[data-chat-tab]").forEach((b) => b.classList.toggle("active", b.dataset.chatTab === chatSource));
+}
+async function sendChat() {
+  const input = $("#chatInput");
+  const text = input.value.trim();
+  if (!text) return;
+  const r = await post(`/api/chat/${chatSource}`, { text });
+  if (r?.ok) { input.value = ""; setTimeout(loadChat, 900); }
+  else if (r?.error) { const st = $("#chatStatus"); if (st) st.textContent = `⚠ ${r.error}`; }
+}
+document.querySelectorAll("[data-chat-tab]").forEach((b) => b.addEventListener("click", () => { chatSource = b.dataset.chatTab; loadChat(); }));
+$("#chatSend")?.addEventListener("click", sendChat);
+$("#chatInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") sendChat(); });
+
+// --- On-screen keyboard (shared by notes, maps, AI, chat, settings text fields)
+let oskTarget = null, oskShift = false, oskNum = false;
+const OSK_ALPHA = [
+  ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
+  ["a", "s", "d", "f", "g", "h", "j", "k", "l"],
+  ["shift", "z", "x", "c", "v", "b", "n", "m", "back"],
+  ["num", "space", "enter", "close"],
+];
+const OSK_NUM = [
+  ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+  ["-", "/", ":", ";", "(", ")", "&", "@", '"', "."],
+  ["abc", "+", "*", ",", "?", "!", "'", "#", "back"],
+  ["num", "space", "enter", "close"],
+];
+function renderOsk() {
+  const rowsEl = $("#oskRows");
+  if (!rowsEl) return;
+  const rows = oskNum ? OSK_NUM : OSK_ALPHA;
+  rowsEl.innerHTML = rows.map((row) => `<div class="osk-row">${row.map((k) => {
+    const label = k === "back" ? "⌫" : k === "space" ? "Space" : k === "enter" ? "Enter" : k === "close" ? "Close"
+      : k === "num" ? (oskNum ? "ABC" : "123") : k === "shift" ? "⇧" : k;
+    const val = (!oskNum && k.length === 1 && oskShift) ? k.toUpperCase() : k;
+    const wide = ["space", "enter", "close", "num", "abc", "shift"].includes(k) ? " wide" : "";
+    return `<button type="button" class="osk-key${wide}" data-key="${val}">${label}</button>`;
+  }).join("")}</div>`).join("");
+}
+function openOsk(el) {
+  oskTarget = el;
+  const nameEl = $("#oskTargetName");
+  if (nameEl) nameEl.textContent = `Keyboard — ${el.placeholder || el.id || "input"}`;
+  const osk = $("#osk");
+  if (osk) osk.hidden = false;
+  renderOsk();
+}
+function closeOsk() { const o = $("#osk"); if (o) o.hidden = true; oskTarget = null; }
+document.addEventListener("focusin", (e) => { if (e.target?.matches?.("[data-kbd]")) openOsk(e.target); });
+document.addEventListener("click", (e) => { if (e.target?.matches?.("[data-kbd]")) openOsk(e.target); });
+$("#oskClose")?.addEventListener("click", closeOsk);
+$("#osk")?.addEventListener("pointerdown", (e) => {
+  const btn = e.target.closest("[data-key]");
+  if (!btn || !oskTarget) return;
+  e.preventDefault();
+  const k = btn.dataset.key;
+  const el = oskTarget;
+  if (k === "close") { closeOsk(); return; }
+  if (k === "shift") { oskShift = !oskShift; renderOsk(); return; }
+  if (k === "num" || k === "abc") { oskNum = !oskNum; renderOsk(); return; }
+  if (k === "back") el.value = el.value.slice(0, -1);
+  else if (k === "space") el.value += " ";
+  else if (k === "enter") {
+    if (el.id === "chatInput") { sendChat(); }
+    else if (el.tagName === "TEXTAREA") el.value += "\n";
+    else { closeOsk(); el.blur?.(); return; }
+  } else el.value += k;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.focus?.();
+});
 
 async function init() {
   const sel = $("#profileSel");
@@ -438,7 +947,7 @@ async function init() {
   renderProfile();
   renderView();
   await initArt();
-  await post("/api/idle", { seconds: parseInt($("#idleSel").value, 10) });
+  // Idle/art-interval come from persisted server settings (poll syncs selects).
   await setPresence(true);
   setInterval(tick, 500);
   setInterval(poll, 1500);

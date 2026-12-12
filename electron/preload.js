@@ -9,4 +9,7 @@ contextBridge.exposeInMainWorld("kioskAPI", {
   touch(source) {
     ipcRenderer.send("wall-touch", String(source || "renderer"));
   },
+  openWindow(url) {
+    ipcRenderer.send("open-external-window", String(url || ""));
+  },
 });

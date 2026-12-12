@@ -22,35 +22,34 @@
 <main>
   <section id="screenWrap">
     <div id="stage">
-      <!-- ART -->
+      <!-- ART (minimal: tap once = overlay, tap again = controls) -->
       <div id="artMode" class="mode" hidden>
         <div id="artMat">
           <img id="artA" alt="artwork">
           <img id="artB" alt="">
         </div>
-        <div class="glass art-clock">
+        <div class="art-top-left">
           <div id="artClock">--:--</div>
           <div id="artDate">—</div>
         </div>
-        <div class="glass art-weather">
-          <div class="w-temp" id="weatherTemp">--°</div>
-          <div class="w-meta">
-            <span id="weatherLabel">—</span>
-            <span id="weatherHiLo"></span>
-            <span class="w-place" id="weatherPlace"></span>
-          </div>
+        <div class="art-top-right" id="artWeatherBox">
+          <span class="w-temp" id="weatherTemp">--°</span>
+          <span class="w-meta2"><span id="weatherLabel">—</span> <span id="weatherHiLo"></span></span>
+          <span class="w-place" id="weatherPlace"></span>
           <span class="chip" id="artPresence">no presence</span>
         </div>
-        <div class="glass art-bottom">
-          <div class="news" id="newsBox" hidden>
-            <span class="news-feed" id="newsFeed">NEWS</span>
-            <span class="news-title" id="newsTitle">—</span>
-          </div>
+        <div id="artOverlay" class="glass" hidden>
+          <div class="quick-lights" id="quickLights"></div>
           <nav class="dock inline">
             <button type="button" data-nav="controls">Controls</button>
+            <button type="button" data-nav="apps">Apps</button>
             <button type="button" data-nav="status">Status</button>
             <button type="button" data-nav="settings">Settings</button>
           </nav>
+        </div>
+        <div class="news-tiny" id="newsBox" hidden>
+          <span class="news-feed" id="newsFeed">NEWS</span>
+          <span class="news-title" id="newsTitle">—</span>
         </div>
       </div>
 
@@ -123,14 +122,179 @@
             <div class="set-row"><span>Presence simulation (test only)</span>
               <button type="button" id="setPresence">Walk up / leave</button>
             </div>
+            <div class="set-row"><span>Art source</span>
+              <select id="setArtSource">
+                <option value="all">All sources</option>
+                <option value="local">Local files only</option>
+                <option value="generated">Generated only</option>
+                <option value="immich">Immich only</option>
+              </select>
+            </div>
+            <div class="set-row"><span>Overlay auto-hide after</span>
+              <select id="setOverlayIdle">
+                <option value="5">5s</option>
+                <option value="12" selected>12s</option>
+                <option value="30">30s</option>
+                <option value="60">60s</option>
+              </select>
+            </div>
+            <label class="set-row"><span>24-hour clock</span>
+              <input type="checkbox" id="setClock24">
+            </label>
+            <div class="set-row"><span>UI density</span>
+              <select id="setDensity">
+                <option value="comfortable">Comfortable</option>
+                <option value="compact">Compact</option>
+              </select>
+            </div>
+            <div class="set-row"><span>Accent colour</span>
+              <select id="setAccent">
+                <option value="green">Green</option>
+                <option value="amber">Amber</option>
+                <option value="blue">Blue</option>
+                <option value="pink">Pink</option>
+              </select>
+            </div>
+            <div class="set-row"><span>Kanji per day (study app)</span>
+              <select id="setStudyCount">
+                <option value="1">1</option>
+                <option value="3" selected>3</option>
+                <option value="5">5</option>
+                <option value="10">10</option>
+              </select>
+            </div>
+            <div class="set-block">
+              <span class="set-label">Weather location</span>
+              <div class="set-inputs">
+                <input class="txt-input" id="setWxLabel" data-kbd placeholder="Label (e.g. Melbourne)">
+                <input class="txt-input num" id="setWxLat" data-kbd inputmode="decimal" placeholder="Latitude">
+                <input class="txt-input num" id="setWxLon" data-kbd inputmode="decimal" placeholder="Longitude">
+                <button type="button" id="setWxSave">Apply</button>
+              </div>
+            </div>
+            <div class="set-block">
+              <span class="set-label">News feeds (one per line: `Label | https://…`)</span>
+              <textarea class="txt-area" id="setNewsFeeds" data-kbd rows="3" placeholder="BBC World | https://feeds.bbci.co.uk/news/world/rss.xml"></textarea>
+              <button type="button" id="setFeedsSave">Apply feeds</button>
+            </div>
+            <div class="set-block">
+              <span class="set-label">Mini-apps</span>
+              <label class="set-row"><span>Notes</span><input type="checkbox" class="app-toggle" data-app="notes" checked></label>
+              <label class="set-row"><span>Japanese study</span><input type="checkbox" class="app-toggle" data-app="japanese" checked></label>
+              <label class="set-row"><span>Maps</span><input type="checkbox" class="app-toggle" data-app="maps"></label>
+              <label class="set-row"><span>Chat (Telegram / Discord)</span><input type="checkbox" class="app-toggle" data-app="chat"></label>
+              <label class="set-row"><span>AI search</span><input type="checkbox" class="app-toggle" data-app="ai"></label>
+            </div>
+            <div class="set-block">
+              <span class="set-label">Chat credentials (stored on the server, never broadcast)</span>
+              <input class="txt-input" id="setTgToken" data-kbd type="password" placeholder="Telegram bot token">
+              <input class="txt-input" id="setTgChat" data-kbd placeholder="Telegram chat id">
+              <input class="txt-input" id="setDcWebhook" data-kbd type="password" placeholder="Discord webhook URL (send-only)">
+              <input class="txt-input" id="setDcBotToken" data-kbd type="password" placeholder="Discord bot token (read + send)">
+              <input class="txt-input" id="setDcChannel" data-kbd placeholder="Discord channel id">
+            </div>
+            <div class="set-block">
+              <span class="set-label">TV detection (parked — off unless you configure it)</span>
+              <label class="set-row"><span>Auto-dim when TV is on</span><input type="checkbox" id="setTvEnabled"></label>
+              <input class="txt-input" id="setTvIp" data-kbd placeholder="TV IP address">
+              <input class="txt-input" id="setTvMac" data-kbd placeholder="TV MAC address (record only)">
+              <input class="txt-input num" id="setTvPort" data-kbd inputmode="numeric" placeholder="Probe port (default 8001)">
+            </div>
+            <div class="set-block">
+              <span class="set-label">Updates</span>
+              <input class="txt-input" id="setUpdateUrl" data-kbd placeholder="Update manifest URL (…/manifest.json)">
+              <div class="set-inputs">
+                <button type="button" id="setUpdateCheck">Check now</button>
+                <span id="setUpdateStatus" class="muted">—</span>
+              </div>
+            </div>
             <p class="set-note">In the Electron build these same controls stay in the web UI;
               only display power (blank/unblank) and kiosk lockdown live in the shell.</p>
           </div>
         </section>
 
+        <section id="page-apps" class="page scroll" hidden>
+          <h2 class="page-title">Apps</h2>
+          <div class="apps-grid" id="appsGrid"></div>
+          <p class="set-note">Enable or disable mini-apps in Settings.</p>
+        </section>
+
+        <section id="page-app-notes" class="page scroll" hidden>
+          <h2 class="page-title">Notes</h2>
+          <div class="notes-list" id="notesList"></div>
+          <input class="txt-input" id="noteTitle" data-kbd placeholder="Note title">
+          <textarea class="txt-area" id="noteBody" data-kbd rows="6" placeholder="Write something… (tap to open keyboard)"></textarea>
+          <div class="row buttons" style="margin-top:10px">
+            <button type="button" id="noteNew">New</button>
+            <button type="button" id="noteSave">Save</button>
+            <button type="button" id="noteDelete">Delete</button>
+          </div>
+        </section>
+
+        <section id="page-app-japanese" class="page scroll" hidden>
+          <h2 class="page-title">Japanese study</h2>
+          <h3 class="sub-title">Today's kanji <span class="muted">(tap a card to reveal)</span></h3>
+          <div class="jp-cards" id="jpKanjiCards"></div>
+          <h3 class="sub-title">Today's kana</h3>
+          <div class="kana-row" id="jpKanaToday"></div>
+          <h3 class="sub-title">Chart</h3>
+          <div class="row buttons">
+            <button type="button" id="jpChartH" class="chip-btn">Hiragana</button>
+            <button type="button" id="jpChartK" class="chip-btn">Katakana</button>
+          </div>
+          <div class="kana-grid" id="jpChart"></div>
+          <div id="jpDetail" class="glass panel" style="margin-top:14px">Tap a character…</div>
+        </section>
+
+        <section id="page-app-maps" class="page scroll" hidden>
+          <h2 class="page-title">Maps</h2>
+          <div class="set-inputs">
+            <input class="txt-input" id="mapQ" data-kbd placeholder="Search a place or address">
+            <button type="button" id="mapSearch">Search</button>
+          </div>
+          <div class="row buttons" style="margin-top:10px">
+            <button type="button" class="chip-btn" data-mapq="cafés near me">Cafés</button>
+            <button type="button" class="chip-btn" data-mapq="petrol stations near me">Petrol</button>
+            <button type="button" class="chip-btn" data-mapq="supermarkets near me">Supermarkets</button>
+            <button type="button" class="chip-btn" data-mapq="Melbourne CBD">Melbourne CBD</button>
+          </div>
+          <iframe id="mapsFrame" class="mapframe" title="Map" src="https://www.google.com/maps?q=Melbourne&output=embed" loading="lazy"></iframe>
+          <p class="set-note">Embed view (no sign-in). For your signed-in Google Maps with full interaction, open Maps in the AI browser window instead.</p>
+        </section>
+
+        <section id="page-app-chat" class="page scroll" hidden>
+          <h2 class="page-title">Chat</h2>
+          <div class="row buttons">
+            <button type="button" class="chip-btn" data-chat-tab="telegram">Telegram</button>
+            <button type="button" class="chip-btn" data-chat-tab="discord">Discord</button>
+          </div>
+          <div id="chatStatus" class="muted" style="margin-bottom:8px">—</div>
+          <div class="chat-messages" id="chatMessages"></div>
+          <div class="set-inputs" style="margin-top:12px">
+            <input class="txt-input" id="chatInput" data-kbd data-enter="send" placeholder="Message…">
+            <button type="button" id="chatSend">Send</button>
+          </div>
+        </section>
+
+        <section id="page-app-ai" class="page scroll" hidden>
+          <h2 class="page-title">AI search</h2>
+          <div class="set-inputs">
+            <input class="txt-input" id="aiQ" data-kbd placeholder="Ask something…">
+          </div>
+          <div class="row buttons" style="margin-top:12px">
+            <button type="button" class="chip-btn" data-ai="perplexity">Perplexity</button>
+            <button type="button" class="chip-btn" data-ai="chatgpt">ChatGPT</button>
+            <button type="button" class="chip-btn" data-ai="claude">Claude</button>
+            <button type="button" class="chip-btn" data-ai="maps">Google Maps (signed-in)</button>
+          </div>
+          <p class="set-note">Opens a separate browser window (persistent login in Electron; new tab in a browser).
+             AI sites refuse to be iframed, hence the popup window.</p>
+        </section>
+
         <nav class="dock glass">
           <button type="button" data-nav="art">Art</button>
           <button type="button" data-nav="controls">Controls</button>
+          <button type="button" data-nav="apps">Apps</button>
           <button type="button" data-nav="status">Status</button>
           <button type="button" data-nav="settings">Settings</button>
         </nav>
@@ -141,6 +305,16 @@
         <div class="off-clock" id="offClock">--:--</div>
         <div class="off-hint">panel asleep · tap anywhere to wake</div>
       </div>
+      <!-- On-screen keyboard (inside the panel; data-kbd inputs open it) -->
+      <div id="osk" class="glass" hidden>
+        <div class="osk-head"><span id="oskTargetName">Keyboard</span><button type="button" id="oskClose">Close</button></div>
+        <div class="osk-rows" id="oskRows"></div>
+      </div>
+    </div>
+    <div id="updateBanner" class="glass" hidden>
+      <span id="updateText">Update available</span>
+      <button type="button" id="updateNowBtn">Update now</button>
+      <button type="button" id="updateLaterBtn">Later</button>
     </div>
     <div id="profileLine" class="muted"></div>
   </section>

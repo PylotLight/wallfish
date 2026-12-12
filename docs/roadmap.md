@@ -16,8 +16,8 @@ both real lights toggle from the UI; state matches `lifx status`.
 
 Make the test stack something you'd actually leave on a screen for a week.
 
-- Persist settings server-side (idle timeout, mat, night schedule) — they
-  currently reset on restart.
+- ✅ Persist settings server-side (idle, art interval/source, UI prefs,
+  feeds, apps, chat/TV/update config); night *schedule* still to do.
 - Push updates (SSE/WebSocket) replacing 1.5–2s polling.
 - Art source: real local folder sync + enable the Immich proxy
   (dedicated API key) so it's *your* photos, curated.

@@ -9,7 +9,14 @@
  * portal.json are embedded in compiled builds via file/JSON imports;
  * on-disk portal.json next to the source/executable overrides the bundled copy.
  */
-import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { tmpdir } from "node:os";
+import { promisify } from "node:util";
+const execFileAsync = promisify(execFile);
+import portalPkg from "./package.json" with { type: "json" };
+const VERSION = (portalPkg as any).version || "dev";
 import * as net from "node:net";
 import * as dgram from "node:dgram";
 import * as path from "node:path";
@@ -89,26 +96,171 @@ const state = {
   version: 0, mode: "off", manual_off: false, presence: false,
   presence_since: START, mode_since: START, last_touch: START, idle_seconds: 60,
 };
-// Persisted settings (idle + art interval survive restarts where writable).
+// Persisted settings (device/UI config survives restarts where writable).
 const SETTINGS_FILE = process.env.PORTAL_STATE_FILE || path.join(APP_DIR, "portal-state.json");
-interface PersistedSettings { idle_seconds?: number; art_interval_seconds?: number }
+interface Settings {
+  idle_seconds: number; art_interval_seconds: number; art_source: string;
+  news_enabled: boolean; weather_enabled: boolean; clock_24h: boolean;
+  ui_density: string; accent: string; overlay_idle_seconds: number; study_count: number;
+  news_feeds: { label: string; url: string }[];
+  weather_location: { latitude: number; longitude: number; label: string; timezone?: string };
+  apps_enabled: Record<string, boolean>;
+  chat: { telegram_bot_token: string; telegram_chat_id: string; discord_webhook_url: string; discord_bot_token: string; discord_channel_id: string };
+  tv: { enabled: boolean; ip: string; mac: string; port: number };
+  update: { manifest_url: string };
+}
+interface PersistedSettings { idle_seconds?: number; art_interval_seconds?: number; settings?: Partial<Settings> }
 let persistedSettings: PersistedSettings = {};
 try {
   if (existsSync(SETTINGS_FILE)) persistedSettings = JSON.parse(readFileSync(SETTINGS_FILE, "utf8"));
 } catch { /* defaults below */ }
-if (persistedSettings.idle_seconds) state.idle_seconds = Math.max(5, Math.min(3600, persistedSettings.idle_seconds));
-let artIntervalSeconds = Math.max(3, Math.min(600,
-  persistedSettings.art_interval_seconds ?? Number((CONFIG.art || {}).interval_seconds || 8)));
+const settings: Settings = {
+  idle_seconds: 60,
+  art_interval_seconds: Number((CONFIG.art || {}).interval_seconds || 15),
+  art_source: "all", news_enabled: false, weather_enabled: true, clock_24h: false,
+  ui_density: "comfortable", accent: "green", overlay_idle_seconds: 12, study_count: 3,
+  news_feeds: (CONFIG.news || {}).feeds || [],
+  weather_location: {
+    latitude: CONFIG.weather?.latitude ?? -37.8136, longitude: CONFIG.weather?.longitude ?? 144.9631,
+    label: CONFIG.weather?.label || "", timezone: CONFIG.weather?.timezone || "Australia/Melbourne",
+  },
+  apps_enabled: { notes: true, japanese: true, maps: false, chat: false, ai: false },
+  chat: { telegram_bot_token: "", telegram_chat_id: "", discord_webhook_url: "", discord_bot_token: "", discord_channel_id: "" },
+  tv: { enabled: false, ip: "", mac: "", port: 8001 },
+  update: { manifest_url: "" },
+};
+function mergeSettings(p: any): void {
+  if (!p || typeof p !== "object") return;
+  const clamp = (v: any, lo: number, hi: number, dflt: number) => {
+    const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : dflt;
+  };
+  if (p.idle_seconds !== undefined) settings.idle_seconds = clamp(p.idle_seconds, 5, 3600, settings.idle_seconds);
+  if (p.art_interval_seconds !== undefined) settings.art_interval_seconds = clamp(p.art_interval_seconds, 3, 600, settings.art_interval_seconds);
+  if (p.overlay_idle_seconds !== undefined) settings.overlay_idle_seconds = clamp(p.overlay_idle_seconds, 4, 120, settings.overlay_idle_seconds);
+  if (p.study_count !== undefined) settings.study_count = clamp(p.study_count, 1, 10, settings.study_count);
+  for (const k of ["news_enabled", "weather_enabled", "clock_24h"] as const)
+    if (typeof p[k] === "boolean") (settings as any)[k] = p[k];
+  if (["all", "local", "generated", "immich"].includes(p.art_source)) settings.art_source = p.art_source;
+  if (["comfortable", "compact"].includes(p.ui_density)) settings.ui_density = p.ui_density;
+  if (["green", "amber", "blue", "pink"].includes(p.accent)) settings.accent = p.accent;
+  if (Array.isArray(p.news_feeds)) settings.news_feeds = p.news_feeds
+    .filter((f: any) => f && typeof f.url === "string" && f.url.trim())
+    .slice(0, 6).map((f: any) => ({ label: String(f.label || f.url).slice(0, 48), url: String(f.url).trim() }));
+  if (p.weather_location && typeof p.weather_location === "object") {
+    const w = p.weather_location;
+    if (Number.isFinite(Number(w.latitude))) settings.weather_location.latitude = Number(w.latitude);
+    if (Number.isFinite(Number(w.longitude))) settings.weather_location.longitude = Number(w.longitude);
+    if (typeof w.label === "string") settings.weather_location.label = w.label.slice(0, 64);
+  }
+  if (p.apps_enabled && typeof p.apps_enabled === "object")
+    for (const k of Object.keys(settings.apps_enabled)) if (typeof p.apps_enabled[k] === "boolean") settings.apps_enabled[k] = p.apps_enabled[k];
+  if (p.chat && typeof p.chat === "object") {
+    // Secrets: only overwrite when a non-empty value is supplied (UI sends masked blanks).
+    for (const k of Object.keys(settings.chat) as (keyof typeof settings.chat)[]) {
+      if (typeof p.chat[k] === "string" && p.chat[k].trim()) settings.chat[k] = p.chat[k].trim();
+    }
+  }
+  if (p.tv && typeof p.tv === "object") {
+    if (typeof p.tv.enabled === "boolean") settings.tv.enabled = p.tv.enabled;
+    if (typeof p.tv.ip === "string") settings.tv.ip = p.tv.ip.trim();
+    if (typeof p.tv.mac === "string") settings.tv.mac = p.tv.mac.trim();
+    if (p.tv.port !== undefined) settings.tv.port = clamp(p.tv.port, 1, 65535, settings.tv.port);
+  }
+  if (p.update && typeof p.update.manifest_url === "string") settings.update.manifest_url = p.update.manifest_url.trim();
+}
+mergeSettings(persistedSettings.settings || {});
+if (persistedSettings.idle_seconds) settings.idle_seconds = Math.max(5, Math.min(3600, persistedSettings.idle_seconds));
+if (persistedSettings.art_interval_seconds) settings.art_interval_seconds = Math.max(3, Math.min(600, persistedSettings.art_interval_seconds));
+state.idle_seconds = settings.idle_seconds;
+let artIntervalSeconds = settings.art_interval_seconds;
 let settingsWritable = true;
 function saveSettings(): void {
+  settings.idle_seconds = state.idle_seconds;
+  settings.art_interval_seconds = artIntervalSeconds;
   try {
-    writeFileSync(SETTINGS_FILE + ".tmp", JSON.stringify({ idle_seconds: state.idle_seconds, art_interval_seconds: artIntervalSeconds }));
+    writeFileSync(SETTINGS_FILE + ".tmp", JSON.stringify({ settings, idle_seconds: state.idle_seconds, art_interval_seconds: artIntervalSeconds }));
     renameSync(SETTINGS_FILE + ".tmp", SETTINGS_FILE);
     settingsWritable = true;
   } catch (e) {
     if (settingsWritable) logEvent(`settings persistence unavailable (${SETTINGS_FILE}): ${e}`);
     settingsWritable = false;
   }
+}
+function publicSettings(): any {
+  return {
+    ...settings,
+    chat: {
+      telegram_bot_token: "", telegram_chat_id: settings.chat.telegram_chat_id,
+      telegram_configured: Boolean(settings.chat.telegram_bot_token),
+      discord_webhook_url: "", discord_webhook_configured: Boolean(settings.chat.discord_webhook_url),
+      discord_bot_token: "", discord_bot_configured: Boolean(settings.chat.discord_bot_token),
+      discord_channel_id: settings.chat.discord_channel_id,
+    },
+  };
+}
+
+// Notes mini-app store (persisted beside the settings file).
+const NOTES_FILE = process.env.PORTAL_NOTES_FILE || path.join(path.dirname(SETTINGS_FILE), "portal-notes.json");
+interface Note { id: string; title: string; body: string; updated: number }
+let notes: Note[] = [];
+try { if (existsSync(NOTES_FILE)) notes = JSON.parse(readFileSync(NOTES_FILE, "utf8")); } catch { notes = []; }
+function saveNotes(): void {
+  try { writeFileSync(NOTES_FILE + ".tmp", JSON.stringify(notes)); renameSync(NOTES_FILE + ".tmp", NOTES_FILE); }
+  catch (e) { logEvent(`notes persistence unavailable: ${e}`); }
+}
+
+// TV presence probe (parked feature: off unless configured; see docs/architecture.md).
+let tvOn: boolean | null = null;
+function tcpProbe(ip: string, port: number, timeoutMs = 700): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = net.createConnection({ host: ip, port });
+    const done = (v: boolean) => { try { s.destroy(); } catch {} resolve(v); };
+    s.setTimeout(timeoutMs, () => done(false));
+    s.once("connect", () => done(true));
+    s.once("error", () => done(false));
+  });
+}
+async function tvProbeTick(): Promise<void> {
+  const tv = settings.tv;
+  if (!tv.enabled || !tv.ip) { if (tvOn !== null) { tvOn = null; state.version++; } return; }
+  const on = await tcpProbe(tv.ip, tv.port || 8001);
+  if (on !== tvOn) {
+    tvOn = on; state.version++;
+    logEvent(`tv probe -> ${on ? "on (dimming panel)" : "off/unknown"}`);
+    publish("wallportal/tv_on", on ? "ON" : "OFF", true);
+  }
+}
+
+// In-app updater state (manifest check + bundle apply; see ADR 0005 follow-up in docs/features.md).
+const updateState: any = { configured: false, available: false, latest: null, checked_at: 0, applying: false, error: "" };
+function compareVersions(a: string, b: string): number {
+  const pa = String(a).split(".").map((x) => parseInt(x, 10) || 0);
+  const pb = String(b).split(".").map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+async function checkForUpdate(): Promise<any> {
+  const url = settings.update.manifest_url;
+  updateState.configured = Boolean(url);
+  if (!url) { updateState.available = false; return updateState; }
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`manifest HTTP ${res.status}`);
+    const man: any = await res.json();
+    updateState.latest = man;
+    updateState.available = compareVersions(String(man.version || ""), VERSION) > 0;
+    updateState.checked_at = Math.floor(Date.now() / 1000);
+    updateState.error = "";
+    if (updateState.available) logEvent(`update available: v${man.version} (current v${VERSION})`);
+  } catch (e) {
+    updateState.error = String(e);
+    logEvent(`update check failed: ${e}`);
+  }
+  state.version++;
+  return updateState;
 }
 
 const weather: { data: any; fetched: number } = { data: null, fetched: 0 };
@@ -559,10 +711,10 @@ const WEATHER_LABELS: Record<number, string> = {
   95: "thunderstorm", 96: "thunderstorm", 99: "thunderstorm",
 };
 async function fetchWeather(): Promise<void> {
-  const w = CONFIG.weather;
+  const w = settings.weather_location;
   if (!w) return;
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${w.latitude}&longitude=${w.longitude}` +
-    `&current=temperature_2m,weather_code&timezone=${encodeURIComponent(w.timezone)}` +
+    `&current=temperature_2m,weather_code&timezone=${encodeURIComponent(w.timezone || CONFIG.weather?.timezone || "UTC")}` +
     `&daily=temperature_2m_max,temperature_2m_min,weather_code`;
   try {
     const data: any = await (await fetch(url)).json();
@@ -602,7 +754,7 @@ function rssItems(xml: string, feedLabel: string): any[] {
 async function fetchNews(): Promise<void> {
   const cfg = CONFIG.news || {};
   const perFeed: any[][] = [];
-  for (const feed of cfg.feeds || []) {
+  for (const feed of (settings.news_feeds?.length ? settings.news_feeds : cfg.feeds || [])) {
     try {
       const xml = await (await fetch(feed.url, { headers: { "User-Agent": "wallportal/1.0" } })).text();
       perFeed.push(rssItems(xml, feed.label));
@@ -697,6 +849,10 @@ function publicState(): any {
     mqtt_connected: mqtt.connected,
     art_interval_seconds: artIntervalSeconds,
     settings_writable: settingsWritable,
+    settings: publicSettings(),
+    tv_on: tvOn,
+    update: updateState,
+    version: VERSION,
     uptime_seconds: Math.floor(Date.now() / 1000) - START,
   };
   return s;
@@ -721,9 +877,15 @@ async function handlePost(path: string, req: Request): Promise<Response> {
     state.last_touch = Math.floor(Date.now() / 1000);
     state.manual_off = false;
     if (!state.presence) { state.presence = true; state.presence_since = state.last_touch; }
-    setModeLocked("dashboard", "touch");
-    logEvent("touch -> dashboard");
-    publishAllState("touch");
+    if (data.intent === "overlay") {
+      // First tap on art: activity only (UI shows its overlay; mode stays art).
+      logEvent("touch (overlay)");
+      publishAllState("touch-overlay");
+    } else {
+      setModeLocked("dashboard", "touch");
+      logEvent("touch -> dashboard");
+      publishAllState("touch");
+    }
   } else if (path === "/api/presence") {
     applyPresence(Boolean(data.present), "simulator");
   } else if (path === "/api/light") {
@@ -791,6 +953,103 @@ async function handlePost(path: string, req: Request): Promise<Response> {
       publish("wallportal/art_interval_seconds", String(artIntervalSeconds), true);
       logEvent(`art_interval_seconds -> ${artIntervalSeconds}`);
     }
+  } else if (path === "/api/settings") {
+    const patch = data.settings && typeof data.settings === "object" ? data.settings : data;
+    mergeSettings(patch);
+    state.idle_seconds = settings.idle_seconds;
+    artIntervalSeconds = settings.art_interval_seconds;
+    state.version++;
+    saveSettings();
+    publish("wallportal/idle_seconds", String(state.idle_seconds), true);
+    publish("wallportal/art_interval_seconds", String(artIntervalSeconds), true);
+    if (patch.news_feeds) void fetchNews();
+    if (patch.weather_location) void fetchWeather();
+    logEvent(`settings updated: ${Object.keys(patch).join(",")}`);
+    return jsonRes(publicState());
+  } else if (path === "/api/notes") {
+    const now = Math.floor(Date.now() / 1000);
+    const id = data.id ? String(data.id) : randomUUID();
+    const note: Note = {
+      id, title: String(data.title || "Untitled").slice(0, 120),
+      body: String(data.body || "").slice(0, 10000), updated: now,
+    };
+    const i = notes.findIndex((n) => n.id === id);
+    if (i >= 0) notes[i] = note; else notes.unshift(note);
+    saveNotes();
+    state.version++;
+    logEvent(`note saved: ${note.title}`);
+    return jsonRes({ ok: true, notes });
+  } else if (path === "/api/notes/delete") {
+    notes = notes.filter((n) => n.id !== String(data.id || ""));
+    saveNotes();
+    state.version++;
+    return jsonRes({ ok: true, notes });
+  } else if (path === "/api/chat/telegram") {
+    const token = settings.chat.telegram_bot_token, chatId = settings.chat.telegram_chat_id;
+    if (!token || !chatId) return jsonRes({ ok: false, configured: false, error: "Telegram not configured (Settings → Chat)" });
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId, text: String(data.text || "").slice(0, 4000) }),
+      });
+      const j: any = await res.json().catch(() => ({}));
+      return jsonRes({ ok: Boolean(j.ok), error: j.description || "" });
+    } catch (e) { return jsonRes({ ok: false, error: String(e) }); }
+  } else if (path === "/api/chat/discord") {
+    const text = String(data.text || "").slice(0, 2000);
+    try {
+      if (settings.chat.discord_bot_token && settings.chat.discord_channel_id) {
+        const res = await fetch(`https://discord.com/api/v10/channels/${settings.chat.discord_channel_id}/messages`, {
+          method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bot ${settings.chat.discord_bot_token}` },
+          body: JSON.stringify({ content: text }),
+        });
+        return jsonRes({ ok: res.ok, error: res.ok ? "" : `HTTP ${res.status}` });
+      }
+      if (settings.chat.discord_webhook_url) {
+        const res = await fetch(settings.chat.discord_webhook_url, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ content: text }),
+        });
+        return jsonRes({ ok: res.ok, error: res.ok ? "" : `HTTP ${res.status}` });
+      }
+      return jsonRes({ ok: false, configured: false, error: "Discord not configured (Settings → Chat)" });
+    } catch (e) { return jsonRes({ ok: false, error: String(e) }); }
+  } else if (path === "/api/update/check") {
+    await checkForUpdate();
+    return jsonRes({ version: VERSION, current: VERSION, update: updateState });
+  } else if (path === "/api/update/apply") {
+    if (updateState.applying) return jsonRes({ ok: false, error: "update already in progress" });
+    if (!updateState.latest) await checkForUpdate();
+    const man: any = updateState.latest;
+    if (!man?.tarball_url) return jsonRes({ ok: false, error: "no update manifest/tarball configured" });
+    updateState.applying = true;
+    try {
+      const tarballUrl = new URL(String(man.tarball_url), settings.update.manifest_url || undefined).toString();
+      const buf = Buffer.from(await (await fetch(tarballUrl)).arrayBuffer());
+      if (man.sha256) {
+        const digest = createHash("sha256").update(buf).digest("hex");
+        if (digest !== String(man.sha256).toLowerCase()) throw new Error(`sha256 mismatch (${digest})`);
+      }
+      const dir = mkdtempSync(path.join(tmpdir(), "wallportal-update-"));
+      const tarPath = path.join(dir, "bundle.tar.gz");
+      writeFileSync(tarPath, buf);
+      await execFileAsync("tar", ["-xzf", tarPath, "-C", dir]);
+      const copied: string[] = [], errors: string[] = [];
+      for (const f of ["server.ts", "index.html", "app.js", "style.css", "portal.json", "package.json"]) {
+        const src = path.join(dir, "portal", f);
+        if (!existsSync(src)) continue;
+        try { cpSync(src, path.join(APP_DIR, f)); copied.push(f); }
+        catch (e) { errors.push(`${f}: ${e}`); }
+      }
+      logEvent(`update applied (${VERSION} -> ${man.version}): copied ${copied.join(",") || "none"}`);
+      return jsonRes({ ok: copied.length > 0, copied, errors, restart_required: true,
+                       note: "Portal files updated. Restart the server/Electron shell to run the new version (cluster: roll the deployment)." });
+    } catch (e) {
+      updateState.error = String(e);
+      return jsonRes({ ok: false, error: String(e) });
+    } finally {
+      updateState.applying = false;
+    }
   } else if (path === "/api/mode") {
     if (["art", "dashboard", "off"].includes(data.mode)) {
       state.manual_off = data.mode === "off";
@@ -831,16 +1090,59 @@ const server = Bun.serve({
       if (req.method === "POST" && p.startsWith("/api/")) return await handlePost(p, req);
       if (req.method === "GET" && p === "/api/state") return jsonRes(publicState());
 
+      if (req.method === "GET" && p === "/api/notes") return jsonRes(notes);
+
+      if (req.method === "GET" && p === "/api/chat/telegram") {
+        const token = settings.chat.telegram_bot_token, chatId = settings.chat.telegram_chat_id;
+        if (!token || !chatId) return jsonRes({ configured: false, messages: [], error: "Telegram not configured (Settings → Chat)" });
+        try {
+          const j: any = await (await fetch(
+            `https://api.telegram.org/bot${token}/getUpdates?limit=20&allowed_updates=["message"]`)).json();
+          const messages = (j.result || []).map((u: any) => ({
+            from: u.message?.from?.first_name || "Telegram", text: u.message?.text || "",
+            at: u.message?.date ? new Date(u.message.date * 1000).toISOString() : "",
+          })).filter((m: any) => m.text);
+          return jsonRes({ configured: true, messages });
+        } catch (e) { return jsonRes({ configured: true, messages: [], error: String(e) }); }
+      }
+
+      if (req.method === "GET" && p === "/api/chat/discord") {
+        if (!(settings.chat.discord_bot_token && settings.chat.discord_channel_id)) {
+          return jsonRes({ configured: Boolean(settings.chat.discord_webhook_url), send_only: Boolean(settings.chat.discord_webhook_url),
+                           messages: [], error: settings.chat.discord_webhook_url ? "" : "Discord bot not configured (Settings → Chat)" });
+        }
+        try {
+          const res = await fetch(`https://discord.com/api/v10/channels/${settings.chat.discord_channel_id}/messages?limit=20`,
+            { headers: { Authorization: `Bot ${settings.chat.discord_bot_token}` } });
+          const arr: any[] = await res.json();
+          const messages = (Array.isArray(arr) ? arr : []).reverse().map((m: any) => ({
+            from: m.author?.username || "Discord", text: m.content || "", at: m.timestamp || "",
+          })).filter((m: any) => m.text);
+          return jsonRes({ configured: true, messages });
+        } catch (e) { return jsonRes({ configured: true, messages: [], error: String(e) }); }
+      }
+
+      if (req.method === "GET" && p === "/api/update/bundle") {
+        const bp = process.env.RELEASE_BUNDLE || "";
+        if (bp && existsSync(bp)) return new Response(Bun.file(bp));
+        return new Response("no bundle configured (set RELEASE_BUNDLE)", { status: 404 });
+      }
+
       if (req.method === "GET" && p === "/api/artlist") {
         const items: any[] = [];
-        try {
-          for (const f of readdirSync(ART_DIR).sort()) {
-            if (/\.(jpe?g|png|webp)$/i.test(f)) items.push({ url: `/art/${f}`, label: f });
-          }
-        } catch { /* no art dir */ }
-        items.push(...await immichItems());
-        const genCount = Number((CONFIG.art || {}).generated_count || 6);
-        for (let n = 1; n <= genCount; n++) items.push({ url: `/art/gen/${n}.svg`, label: `generated-${n}` });
+        const source = settings.art_source || "all";
+        if (source === "all" || source === "local") {
+          try {
+            for (const f of readdirSync(ART_DIR).sort()) {
+              if (/\.(jpe?g|png|webp)$/i.test(f)) items.push({ url: `/art/${f}`, label: f });
+            }
+          } catch { /* no art dir */ }
+        }
+        if (source === "all" || source === "immich") items.push(...await immichItems());
+        if (source === "all" || source === "generated") {
+          const genCount = Number((CONFIG.art || {}).generated_count || 6);
+          for (let n = 1; n <= genCount; n++) items.push({ url: `/art/gen/${n}.svg`, label: `generated-${n}` });
+        }
         return jsonRes(items);
       }
 
@@ -890,4 +1192,8 @@ void mqtt.runLoop();
 void fetchWeather();
 void fetchNews();
 void lifxPollLoop();
+setInterval(() => { void tvProbeTick(); }, 60_000);
+void tvProbeTick();
+void checkForUpdate();
+setInterval(() => { void checkForUpdate(); }, 6 * 3600_000);
 setTimeout(() => publishAllState("boot"), 500);

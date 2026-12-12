@@ -3,6 +3,7 @@ node_modules/
 __pycache__/
 *.pyc
 .tools/
+dist/
 portal/wall-portal
 portal/wall-portal-jit
 portal/wall-portal-arm64
