@@ -120,6 +120,13 @@ select, input[type="number"] { background: #26282e; color: #ececf0; border: 1px 
 .power { font-size: .92rem; background: #121317; border: 1px solid #2c2e33; border-radius: 10px; padding: 10px 12px; line-height: 1.5; }
 #log { margin: 0; padding-left: 22px; font-family: ui-monospace, monospace; font-size: .78rem; color: #a9c7a9; max-height: 170px; overflow: auto; }
 #log li { margin: 2px 0; }
+/* ---------- tabbed settings + notifications ---------- */
+.tabbar { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; }
+.tabbar button { border-radius: 999px; padding: 9px 18px; font-size: clamp(13px, 1.5cqw, 19px); }
+.tabbar button.active { background: rgba(255,255,255,.24); }
+.tabbar.small button { padding: 6px 14px; font-size: .88em; }
+.set-pane { display: block; }
+
 /* ---------- v0.2: density, apps, keyboard, update banner ---------- */
 body.compact .tile { min-height: 86px; padding: 10px 12px; }
 body.compact .tiles { gap: 9px; }

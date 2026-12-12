@@ -1049,24 +1049,51 @@ function renderControlSheet(s) {
     if (val) val.textContent = `${(d.value ?? 21).toFixed(1)}${d.unit || ""}`;
   }
 }
+let notifTab = "alerts";
 function renderNotifications(s) {
   const list = $("#notifList"), summary = $("#notifSummary");
   if (!list || !s) return;
+  document.querySelectorAll("[data-notif-tab]").forEach((b) => b.classList.toggle("active", b.dataset.notifTab === notifTab));
   const onCount = (s.devices || []).filter((d) => d.on && d.type === "lifx").length;
   if (summary) {
     summary.textContent = `Mode ${s.mode} · presence ${s.presence ? "detected" : "none"} · MQTT ${s.mqtt_connected ? "connected" : "reconnecting"} · ${onCount} light(s) on` +
       ((s.settings?.tv?.enabled && s.tv_on === true) ? " · TV on (dimmed)" : "");
   }
-  const items = [];
-  if (s.update?.available) items.push({ t: "Update", x: `v${s.update.latest?.version} available — see Settings` });
-  for (const e of (s.events || []).slice(0, 20)) {
-    const m = String(e).match(/^(\S+)\s+(.*)$/);
-    items.push({ t: m ? m[1] : "", x: m ? m[2] : String(e) });
+  const row = (t, x) => `<div class="notif-item"><span class="notif-time">${escapeHtml(t)}</span><span>${escapeHtml(x)}</span></div>`;
+  let html = "";
+  if (notifTab === "alerts") {
+    const alerts = [];
+    if (s.update?.available) alerts.push(["Update", `v${s.update.latest?.version} available — see Settings → System`]);
+    if (!s.mqtt_connected) alerts.push(["MQTT", "Broker disconnected — reconnecting"]);
+    for (const d of s.devices || []) if (d.type === "lifx" && d.available === false) alerts.push(["Light", `${d.name} unreachable`]);
+    if (s.settings?.tv?.enabled && s.tv_on === true) alerts.push(["TV", "TV is on — panel dimmed"]);
+    for (const e of (s.events || [])) {
+      if (/fail|error|unreachable|lost|taken over/i.test(e)) {
+        const m = String(e).match(/^(\S+)\s+(.*)$/);
+        alerts.push([m ? m[1] : "", m ? m[2] : String(e)]);
+      }
+    }
+    html = alerts.slice(0, 20).map(([t, x]) => row(t, x)).join("") || `<div class="muted">No alerts ✓</div>`;
+  } else if (notifTab === "news") {
+    const items = s.news || [];
+    html = items.map((n) => row(n.feed || "News", n.title)).join("") || `<div class="muted">No headlines cached yet (check feed/settings).</div>`;
+  } else if (notifTab === "status") {
+    const rows = [];
+    for (const d of s.devices || []) rows.push([d.room || "Device", `${d.name}: ${tileStateText(d)}`]);
+    for (const sn of s.sensors || []) rows.push(["Sensor", `${sn.name}: ${sn.value ?? "—"}${sn.unit || ""}`]);
+    rows.push(["Portal", `idle→art ${s.idle_seconds}s · uptime ${Math.floor((s.uptime_seconds || 0) / 60)}m · v${s.version || "?"}`]);
+    html = rows.map(([t, x]) => row(t, x)).join("") || `<div class="muted">Nothing to show.</div>`;
+  } else { // events
+    html = (s.events || []).slice(0, 25).map((e) => {
+      const m = String(e).match(/^(\S+)\s+(.*)$/);
+      return row(m ? m[1] : "", m ? m[2] : String(e));
+    }).join("") || `<div class="muted">Nothing yet.</div>`;
   }
-  list.innerHTML = items.map((i) =>
-    `<div class="notif-item"><span class="notif-time">${escapeHtml(i.t)}</span><span>${escapeHtml(i.x)}</span></div>`).join("")
-    || `<div class="muted">Nothing yet.</div>`;
+  list.innerHTML = html;
 }
+document.querySelectorAll("[data-notif-tab]").forEach((b) => {
+  b.addEventListener("click", () => { notifTab = b.dataset.notifTab; if (serverState) renderNotifications(serverState); });
+});
 function openControlSheet() {
   if (serverState) renderControlSheet(serverState);
   const sh = $("#controlSheet"); if (sh) sh.hidden = false;
@@ -1192,7 +1219,53 @@ $("#osk")?.addEventListener("pointerdown", (e) => {
   el.focus?.();
 });
 
+// Group the settings rows into tabbed panes at runtime (existing controls keep working).
+function showSetPane(name) {
+  document.querySelectorAll(".set-pane").forEach((p) => { p.hidden = p.dataset.pane !== name; });
+  document.querySelectorAll("[data-set-tab]").forEach((b) => b.classList.toggle("active", b.dataset.setTab === name));
+  try { localStorage.setItem("wallportal-settab", name); } catch {}
+}
+function organizeSettingsTabs() {
+  const panel = document.querySelector(".settings-panel");
+  if (!panel || panel.dataset.organized) return;
+  panel.dataset.organized = "1";
+  const groups = {
+    display: ["#setIdle", "#setMat", "#setWeather", "#setNews", "#setOverlayIdle", "#setClock24", "#setDensity", "#setAccent"],
+    art: ["#setArtInterval", "#setArtSource", "#setArtOnline"],
+    feeds: ["#setWxLabel", "#setNewsFeeds"],
+    apps: ["#setStudyCount", "#setWhisperUrl", "#setTgToken"],
+    system: ["#setNight", "#setPresence", "#setTvEnabled", "#setUpdateUrl"],
+  };
+  const panes = {};
+  for (const name of Object.keys(groups)) {
+    const d = document.createElement("div");
+    d.className = "set-pane";
+    d.dataset.pane = name;
+    d.hidden = name !== "display";
+    panel.appendChild(d);
+    panes[name] = d;
+  }
+  const grab = (el) => (el ? (el.closest(".set-block") || el.closest(".set-row") || el) : null);
+  for (const [name, sels] of Object.entries(groups)) {
+    for (const sel of sels) {
+      const el = grab(document.querySelector(sel));
+      if (el && !panes[name].contains(el)) panes[name].appendChild(el);
+    }
+  }
+  document.querySelectorAll(".app-toggle").forEach((el) => {
+    const row = grab(el);
+    if (row) panes.apps.appendChild(row);
+  });
+  const note = panel.querySelector(":scope > .set-note");
+  if (note) panes.system.appendChild(note);
+  document.querySelectorAll("[data-set-tab]").forEach((b) => b.addEventListener("click", () => showSetPane(b.dataset.setTab)));
+  let initial = "display";
+  try { const saved = localStorage.getItem("wallportal-settab"); if (groups[saved]) initial = saved; } catch {}
+  showSetPane(initial);
+}
+
 async function init() {
+  organizeSettingsTabs();
   const sel = $("#profileSel");
   Object.entries(PROFILES).forEach(([k, p]) => {
     const o = document.createElement("option"); o.value = k; o.textContent = p.name; sel.appendChild(o);

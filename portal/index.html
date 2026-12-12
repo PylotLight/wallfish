@@ -96,9 +96,16 @@
           </div>
         </section>
 
-        <section id="page-settings" class="page" hidden>
+        <section id="page-settings" class="page scroll" hidden>
           <h2 class="page-title">Settings</h2>
           <div class="glass panel settings-panel">
+            <nav class="tabbar" id="setTabs">
+              <button type="button" data-set-tab="display" class="active">Display</button>
+              <button type="button" data-set-tab="art">Art</button>
+              <button type="button" data-set-tab="feeds">Feeds &amp; Location</button>
+              <button type="button" data-set-tab="apps">Apps &amp; Voice</button>
+              <button type="button" data-set-tab="system">System</button>
+            </nav>
             <label class="set-row"><span>Idle → art after</span>
               <select id="setIdle">
                 <option value="5">5s</option>
@@ -367,6 +374,12 @@
       <!-- Swipe-down notifications sheet (over any mode) -->
       <div id="notifSheet" class="glass sheet top" hidden>
         <div class="sheet-head"><span>Notifications</span><button type="button" id="notifClose">Close</button></div>
+        <nav class="tabbar small" id="notifTabs">
+          <button type="button" data-notif-tab="alerts" class="active">Alerts</button>
+          <button type="button" data-notif-tab="events">Events</button>
+          <button type="button" data-notif-tab="news">News</button>
+          <button type="button" data-notif-tab="status">Status</button>
+        </nav>
         <div id="notifSummary" class="muted" style="margin-bottom:10px">—</div>
         <div id="notifList" class="notif-list"></div>
       </div>

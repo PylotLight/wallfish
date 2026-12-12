@@ -208,6 +208,17 @@ function createWindow() {
         const notifPath = `${SHOT_PREFIX}-notif.png`;
         fs.writeFileSync(notifPath, imgNotif.toPNG());
         console.log(`[shot] wrote ${notifPath}`);
+        await win.webContents.executeJavaScript(
+          "document.querySelector('[data-notif-tab=\"news\"]')?.click()"
+        );
+        await new Promise((r) => setTimeout(r, 1200));
+        const imgNews = await win.webContents.capturePage();
+        const newsPath = `${SHOT_PREFIX}-notif-news.png`;
+        fs.writeFileSync(newsPath, imgNews.toPNG());
+        console.log(`[shot] wrote ${newsPath}`);
+        await win.webContents.executeJavaScript(
+          "document.querySelector('[data-notif-tab=\"alerts\"]')?.click()"
+        );
         await swipeStage(640, 620, 640, 300);
         await new Promise((r) => setTimeout(r, 700));
         await tapStage(); // first tap: art overlay (quick lights)
