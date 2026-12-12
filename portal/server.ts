@@ -109,7 +109,8 @@ interface Settings {
   chat: { telegram_bot_token: string; telegram_chat_id: string; discord_webhook_url: string; discord_bot_token: string; discord_channel_id: string };
   tv: { enabled: boolean; ip: string; mac: string; port: number };
   update: { manifest_url: string };
-  art_online: { enabled: boolean; providers: string[]; queries: { wikimedia: string; wallhaven: string; openverse: string } };
+  art_online: { enabled: boolean; providers: string[]; queries: { wikimedia: string; wallhaven: string; openverse: string; unsplash: string; pexels: string; pixabay: string };
+                api_keys: { unsplash: string; pexels: string; pixabay: string } };
 }
 interface PersistedSettings { idle_seconds?: number; art_interval_seconds?: number; settings?: Partial<Settings> }
 let persistedSettings: PersistedSettings = {};
@@ -138,7 +139,9 @@ const settings: Settings = {
   update: { manifest_url: "" },
   art_online: {
     enabled: true, providers: ["picsum", "wikimedia", "wallhaven"],
-    queries: { wikimedia: "nature landscape", wallhaven: "nature landscape", openverse: "nature mountains lake" },
+    queries: { wikimedia: "nature landscape", wallhaven: "nature landscape", openverse: "nature mountains lake",
+               unsplash: "nature landscape", pexels: "nature landscape", pixabay: "nature landscape" },
+    api_keys: { unsplash: "", pexels: "", pixabay: "" },
   },
 };
 function mergeSettings(p: any): void {
@@ -157,11 +160,18 @@ function mergeSettings(p: any): void {
     if (typeof p.art_online.enabled === "boolean") settings.art_online.enabled = p.art_online.enabled;
     if (Array.isArray(p.art_online.providers)) {
       settings.art_online.providers = p.art_online.providers.filter((x: any) =>
-        ["picsum", "wikimedia", "wallhaven", "openverse"].includes(String(x)));
+        ["picsum", "wikimedia", "wallhaven", "openverse", "unsplash", "pexels", "pixabay", "wallpaperaccess", "wallpaperscom"].includes(String(x)));
     }
     if (p.art_online.queries && typeof p.art_online.queries === "object") {
-      for (const k of ["wikimedia", "wallhaven", "openverse"] as const) {
+      for (const k of ["wikimedia", "wallhaven", "openverse", "unsplash", "pexels", "pixabay"] as const) {
         if (typeof p.art_online.queries[k] === "string") settings.art_online.queries[k] = p.art_online.queries[k].trim().slice(0, 120);
+      }
+    }
+    if (p.art_online.api_keys && typeof p.art_online.api_keys === "object") {
+      // Secrets: only overwrite when a non-empty value is supplied.
+      for (const k of ["unsplash", "pexels", "pixabay"] as const) {
+        const v = p.art_online.api_keys[k];
+        if (typeof v === "string" && v.trim()) settings.art_online.api_keys[k] = v.trim();
       }
     }
   }
@@ -218,6 +228,15 @@ function saveSettings(): void {
 function publicSettings(): any {
   return {
     ...settings,
+    art_online: {
+      ...settings.art_online,
+      api_keys: { unsplash: "", pexels: "", pixabay: "" },
+      api_keys_configured: {
+        unsplash: Boolean(settings.art_online.api_keys.unsplash),
+        pexels: Boolean(settings.art_online.api_keys.pexels),
+        pixabay: Boolean(settings.art_online.api_keys.pixabay),
+      },
+    },
     chat: {
       telegram_bot_token: "", telegram_chat_id: settings.chat.telegram_chat_id,
       telegram_configured: Boolean(settings.chat.telegram_bot_token),
@@ -874,15 +893,21 @@ async function onlineArtItems(): Promise<any[]> {
   if (!cfg.enabled || !cfg.providers.length) return [];
   const now = Date.now();
   if (onlineCache.items.length && now - onlineCache.at < 3600_000) return onlineCache.items;
-  const jobs: Promise<any[]>[] = [];
+  const fetchText = async (url: string): Promise<string> => {
+    const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 wallportal/1.0" }, signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+    return res.text();
+  };
+  const jobs: { name: string; p: Promise<any[]> }[] = [];
+  const add = (name: string, p: Promise<any[]>) => jobs.push({ name, p });
   if (cfg.providers.includes("picsum")) {
-    jobs.push(Promise.resolve(Array.from({ length: 12 }, (_, i) => ({
+    add("picsum", Promise.resolve(Array.from({ length: 12 }, (_, i) => ({
       url: proxyUrl(`https://picsum.photos/seed/wallportal-nature-${i + 1}/1920/1080`), label: `picsum #${i + 1}`,
     }))));
   }
   if (cfg.providers.includes("wikimedia")) {
     const q = encodeURIComponent(`${cfg.queries.wikimedia} filetype:bitmap`);
-    jobs.push(fetchJson(`https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrsearch=${q}` +
+    add("wikimedia", fetchJson(`https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrsearch=${q}` +
       `&gsrnamespace=6&gsrlimit=20&prop=imageinfo&iiprop=url|size&iiurlwidth=1920`)
       .then((j: any) => Object.values<any>(j?.query?.pages || {})
         .filter((pg) => (pg.imageinfo?.[0]?.thumburl) && (pg.imageinfo[0].width || 0) >= 1600)
@@ -891,21 +916,53 @@ async function onlineArtItems(): Promise<any[]> {
   if (cfg.providers.includes("wallhaven")) {
     const q = encodeURIComponent(cfg.queries.wallhaven);
     const seed = new Date().toISOString().slice(0, 10);
-    jobs.push(fetchJson(`https://wallhaven.cc/api/v1/search?q=${q}&categories=100&purity=100&atleast=1920x1080&sorting=random&seed=${seed}&page=1`)
+    add("wallhaven", fetchJson(`https://wallhaven.cc/api/v1/search?q=${q}&categories=100&purity=100&atleast=1920x1080&sorting=random&seed=${seed}&page=1`)
       .then((j: any) => (j.data || []).map((w: any) => ({ url: proxyUrl(w.path), label: `wallhaven: ${w.id || ""}` }))));
   }
   if (cfg.providers.includes("openverse")) {
     const q = encodeURIComponent(cfg.queries.openverse);
-    jobs.push(fetchJson(`https://api.openverse.org/v1/images/?q=${q}&page_size=20&fields=id,title,url,width,height`)
+    add("openverse", fetchJson(`https://api.openverse.org/v1/images/?q=${q}&page_size=20&fields=id,title,url,width,height`)
       .then((j: any) => (j.results || []).filter((r: any) => r.url && (r.width || 0) >= 1600)
         .map((r: any) => ({ url: proxyUrl(r.url), label: `openverse: ${String(r.title || "untitled").slice(0, 60)}` }))));
   }
-  const settled = await Promise.allSettled(jobs);
+  if (cfg.providers.includes("unsplash") && cfg.api_keys.unsplash) {
+    const q = encodeURIComponent(cfg.queries.unsplash);
+    add("unsplash", fetchJson(`https://api.unsplash.com/search/photos?query=${q}&orientation=landscape&per_page=20&order_by=relevant`,
+        { Authorization: `Client-ID ${cfg.api_keys.unsplash}` })
+      .then((j: any) => (j.results || []).map((r: any) => ({
+        url: proxyUrl(`${r.urls.raw}${r.urls.raw.includes("?") ? "&" : "?"}w=1920&q=80&fit=crop&fm=jpg`),
+        label: `unsplash: ${String(r.alt_description || r.description || "nature").slice(0, 60)}` }))));
+  }
+  if (cfg.providers.includes("pexels") && cfg.api_keys.pexels) {
+    const q = encodeURIComponent(cfg.queries.pexels);
+    add("pexels", fetchJson(`https://api.pexels.com/v1/search?query=${q}&orientation=landscape&per_page=20&size=large`,
+        { Authorization: cfg.api_keys.pexels })
+      .then((j: any) => (j.photos || []).map((r: any) => ({
+        url: proxyUrl(r.src?.large2x || r.src?.large || ""), label: `pexels: ${String(r.alt || "nature").slice(0, 60)}` }))
+        .filter((x: any) => x.url.includes("/art/proxy"))));
+  }
+  if (cfg.providers.includes("pixabay") && cfg.api_keys.pixabay) {
+    const q = encodeURIComponent(cfg.queries.pixabay);
+    add("pixabay", fetchJson(`https://pixabay.com/api/?key=${cfg.api_keys.pixabay}&q=${q}&image_type=photo&orientation=horizontal&min_width=1920&per_page=20`)
+      .then((j: any) => (j.hits || []).map((r: any) => ({
+        url: proxyUrl(r.largeImageURL || r.webformatURL || ""), label: `pixabay: ${String(r.tags || "nature").slice(0, 60)}` }))
+        .filter((x: any) => x.url.includes("/art/proxy"))));
+  }
+  if (cfg.providers.includes("wallpaperaccess")) {
+    add("wallpaperaccess", fetchText("https://wallpaperaccess.com/nature-art")
+      .then((html) => [...new Set(html.match(/https:\/\/wallpaperaccess\.com\/full\/\d+\.jpg/g) || [])].slice(0, 20)
+        .map((u, i) => ({ url: proxyUrl(u), label: `wallpaperaccess nature #${i + 1}` }))));
+  }
+  if (cfg.providers.includes("wallpaperscom")) {
+    add("wallpaperscom", fetchText("https://wallpapers.com/nature")
+      .then((html) => [...new Set([...html.matchAll(/\/images\/thumbnail\/([a-z0-9-]+)\.jpg/gi)].map((m) => m[1]))].slice(0, 20)
+        .map((slug) => ({ url: proxyUrl(`https://wallpapers.com/images/hd/${slug}.jpg`), label: `wallpaperscom: ${slug}` }))));
+  }
+  const settled = await Promise.allSettled(jobs.map((j) => j.p));
   const items: any[] = [];
-  const names = ["picsum", "wikimedia", "wallhaven", "openverse"];
   settled.forEach((r, i) => {
     if (r.status === "fulfilled") items.push(...r.value);
-    else logEvent(`online art (${names[i] || "provider"}) failed: ${r.reason}`);
+    else logEvent(`online art (${jobs[i].name}) failed: ${r.reason}`);
   });
   // Interleave providers so the slideshow mixes sources instead of block>ing by provider.
   const interleaved: any[] = [];

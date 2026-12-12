@@ -243,6 +243,16 @@ function createWindow() {
           const pagePath = `${SHOT_PREFIX}-${page}.png`;
           fs.writeFileSync(pagePath, imgP.toPNG());
           console.log(`[shot] wrote ${pagePath}`);
+          if (page === "settings") {
+            await win.webContents.executeJavaScript(
+              "document.querySelector('[data-set-tab=\"art\"]')?.click()"
+            );
+            await new Promise((r) => setTimeout(r, 1000));
+            const imgA = await win.webContents.capturePage();
+            const artSetPath = `${SHOT_PREFIX}-settings-art.png`;
+            fs.writeFileSync(artSetPath, imgA.toPNG());
+            console.log(`[shot] wrote ${artSetPath}`);
+          }
           if (page === "apps") {
             await win.webContents.executeJavaScript(
               "document.querySelector('[data-app-open=\"notes\"]')?.click() || document.querySelector('#appsGrid .app-card')?.click()"

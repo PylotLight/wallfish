@@ -404,9 +404,17 @@ const saveArtOnline = () => postSettings({ art_online: {
     wikimedia: $("#setArtQueryWiki").value.trim(),
     wallhaven: $("#setArtQueryWall").value.trim(),
     openverse: $("#setArtQueryOpenverse").value.trim(),
+    unsplash: $("#setArtQueryUnsplash").value.trim(),
+    pexels: $("#setArtQueryPexels").value.trim(),
+    pixabay: $("#setArtQueryPixabay").value.trim(),
+  },
+  api_keys: {
+    unsplash: $("#setUnsplashKey").value.trim(),
+    pexels: $("#setPexelsKey").value.trim(),
+    pixabay: $("#setPixabayKey").value.trim(),
   },
 } });
-for (const sel of ["#setArtOnline", "#setArtQueryWiki", "#setArtQueryWall", "#setArtQueryOpenverse"]) {
+for (const sel of ["#setArtOnline", "#setArtQueryWiki", "#setArtQueryWall", "#setArtQueryOpenverse", "#setArtQueryUnsplash", "#setArtQueryPexels", "#setArtQueryPixabay", "#setUnsplashKey", "#setPexelsKey", "#setPixabayKey"]) {
   $(sel)?.addEventListener("change", saveArtOnline);
 }
 document.querySelectorAll(".art-provider").forEach((el) => el.addEventListener("change", saveArtOnline));
@@ -414,6 +422,12 @@ $("#setNaturePack")?.addEventListener("click", () => {
   $("#setArtQueryWiki").value = "nature landscape";
   $("#setArtQueryWall").value = "nature landscape";
   $("#setArtQueryOpenverse").value = "nature mountains lake";
+  $("#setArtQueryUnsplash").value = "nature landscape";
+  $("#setArtQueryPexels").value = "nature landscape";
+  $("#setArtQueryPixabay").value = "nature landscape";
+  const pack = ["unsplash", "pexels", "pixabay", "wikimedia", "wallhaven", "wallpaperaccess", "wallpaperscom"];
+  document.querySelectorAll(".art-provider").forEach((el) => { el.checked = pack.includes(el.dataset.provider); });
+  $("#setArtOnline").checked = true;
   $("#setArtSource").value = "online";
   saveArtOnline();
   postSettings({ art_source: "online" });
@@ -513,7 +527,17 @@ function restartArtTimer() {
   artTimer = setInterval(advanceArt, artIntervalSec * 1000);
 }
 async function initArt() {
-  try { artItems = await (await fetch("/api/artlist")).then(r => r.json()); } catch { artItems = []; }
+  for (let attempt = 0; attempt < 3 && !artItems.length; attempt++) {
+    try {
+      const r = await fetch("/api/artlist");
+      if (!r.ok) throw new Error(`artlist HTTP ${r.status}`);
+      artItems = await r.json();
+    } catch (e) {
+      console.warn("[initArt] artlist fetch failed (attempt %d): %o", attempt + 1, e);
+      try { post("/api/event", { msg: `artlist fetch failed (attempt ${attempt + 1}): ${String(e).slice(0, 120)}` }); } catch {}
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
   if (!artItems.length) artItems = [{ url: "/art/gen/1.svg" }];
   $("#artA").src = artItems[0].url; $("#artA").classList.add("show");
   restartArtTimer();
@@ -608,6 +632,13 @@ function applyServerSettings(s) {
     setVal("#setArtQueryWiki", st.art_online.queries?.wikimedia);
     setVal("#setArtQueryWall", st.art_online.queries?.wallhaven);
     setVal("#setArtQueryOpenverse", st.art_online.queries?.openverse);
+    setVal("#setArtQueryUnsplash", st.art_online.queries?.unsplash);
+    setVal("#setArtQueryPexels", st.art_online.queries?.pexels);
+    setVal("#setArtQueryPixabay", st.art_online.queries?.pixabay);
+    const keyPh = (sel, configured, label) => { const el = $(sel); if (el && focused !== el) el.placeholder = configured ? `${label} configured ✓ (blank = keep)` : label; };
+    keyPh("#setUnsplashKey", st.art_online.api_keys_configured?.unsplash, "Unsplash access key (optional)");
+    keyPh("#setPexelsKey", st.art_online.api_keys_configured?.pexels, "Pexels API key (optional)");
+    keyPh("#setPixabayKey", st.art_online.api_keys_configured?.pixabay, "Pixabay API key (optional)");
   }
   if (st.tv) {
     setChk("#setTvEnabled", st.tv.enabled);
