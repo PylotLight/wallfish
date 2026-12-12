@@ -5,7 +5,7 @@
  * Responsibilities (only these):
  *  - frameless fullscreen kiosk window, locked-down navigation
  *  - load the portal web UI (remote cluster portal, or an embedded local
- *    python portal server when WALL_EMBEDDED_SERVER=1)
+ *    bun portal server when WALL_EMBEDDED_SERVER=1)
  *  - poll portal /api/state; on mode transitions run configured
  *    blank/unblank shell commands (e.g. wlopm on Wayland, xset on X11)
  *  - reload watchdog if the page fails to load
@@ -34,7 +34,8 @@ function loadConfig() {
     unblankCommand: process.env.WALL_UNBLANK_CMD || cfg.unblankCommand || "",
     pollMs: Number(process.env.WALL_POLL_MS || cfg.pollMs || 2000),
     embeddedServer: process.env.WALL_EMBEDDED_SERVER === "1",
-    serverScript: process.env.WALL_SERVER_PY || path.join(__dirname, "..", "portal", "server.py"),
+    serverScript: process.env.WALL_SERVER_TS || path.join(__dirname, "..", "portal", "server.ts"),
+    serverBin: process.env.WALL_SERVER_BIN || "",
   };
 }
 
@@ -82,8 +83,13 @@ function startEmbeddedServer() {
     MQTT_HOST: process.env.MQTT_HOST || "127.0.0.1",
     MQTT_PORT: process.env.MQTT_PORT || "1883",
   };
-  console.log(`[embedded] starting portal server: python3 ${CFG.serverScript} (port ${port})`);
-  serverChild = spawn("python3", [CFG.serverScript], { env, stdio: "inherit" });
+  if (CFG.serverBin) {
+    console.log(`[embedded] starting compiled portal server: ${CFG.serverBin} (port ${port})`);
+    serverChild = spawn(CFG.serverBin, [], { env, stdio: "inherit" });
+  } else {
+    console.log(`[embedded] starting portal server: bun run ${CFG.serverScript} (port ${port})`);
+    serverChild = spawn("bun", ["run", CFG.serverScript], { env, stdio: "inherit" });
+  }
   serverChild.on("exit", (code) => console.log(`[embedded] portal server exited (${code})`));
 }
 

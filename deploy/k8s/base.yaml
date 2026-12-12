@@ -111,8 +111,8 @@ spec:
             - {name: art, mountPath: /art}
       containers:
         - name: kiosk-sim
-          image: python:3.12-alpine
-          command: ["python3", "/app/server.py"]
+          image: oven/bun:canary
+          command: ["bun", "run", "/app/server.ts"]
           env:
             - {name: PORT, value: "8080"}
             - {name: ART_DIR, value: "/art"}

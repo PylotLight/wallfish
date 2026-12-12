@@ -52,8 +52,9 @@ plan a weekly Electron restart (timer below) to bound renderer growth.
 | `blankCommand` / `WALL_BLANK_CMD` | empty | Run when portal mode becomes `off` |
 | `unblankCommand` / `WALL_UNBLANK_CMD` | empty | Run when mode leaves `off` (and on touch) |
 | `pollMs` / `WALL_POLL_MS` | 2000 | Mode poll interval |
-| `WALL_EMBEDDED_SERVER=1` | off | Also spawn the python portal server on this device |
-| `WALL_SERVER_PY` | `../portal/server.py` | Path when embedded |
+| `WALL_EMBEDDED_SERVER=1` | off | Also spawn the Bun portal server on this device |
+| `WALL_SERVER_TS` | `../portal/server.ts` | Path when embedded (source mode) |
+| `WALL_SERVER_BIN` | unset | Compiled portal binary path (takes precedence over TS source) |
 | `WALL_DISABLE_GPU=1` | off | Software rendering fallback if GPU init fails |
 | `WALL_OZONE=wayland` | unset | Force Wayland (Electron ≥38.2 defaults to Wayland) |
 
@@ -64,10 +65,19 @@ WALL_EMBEDDED_SERVER=1 PORTAL_URL=http://127.0.0.1:8099 MQTT_HOST=192.168.1.10 \
   bun run start
 ```
 
-Electron spawns `python3 ../portal/server.py` (stdlib only, ~tens of MB) and
-waits for `/api/state` before loading the UI. On the appliance keep the
-layout `wall-portal/{electron,sim}/`. The panel then works with the LAN
+Electron spawns `bun run ../portal/server.ts` (zero dependencies), or the
+compiled binary at `WALL_SERVER_BIN` if set, and waits for `/api/state`
+before loading the UI. On the appliance keep the layout
+`wall-portal/{electron,portal}/`. The panel then works with the LAN
 broker only; the cluster portal at :8099 is the same UI for browser testing.
+
+Compiled server builds (from `portal/`, see `portal/package.json`):
+`bun compile server.ts --trim --outfile wall-portal` needs **Bun canary**
+(AOT machine code, ~45 MB, measured ready ~53 ms / ~34 MB RSS on x86);
+`bun build --compile --bytecode server.ts` works on stable Bun (JIT
+runtime embedded, ~84–107 MB). AOT cannot cross-compile — build the ARM
+binary on the ARM device (or an ARM CI runner); the JIT build *can*
+cross-compile (`--target=bun-linux-arm64`).
 
 ## Minimal OS recipe — Radxa Zero 3W (Armbian + Cage)
 
@@ -76,7 +86,8 @@ broker only; the cluster portal at :8099 is the same UI for browser testing.
 2. System packages (names vary by Debian release — verify with `ldd`):
    ```bash
    sudo apt update
-   sudo apt install cage seatd python3 curl git libnss3 libdrm2 libgbm1 \
+   sudo apt install cage seatd curl git libnss3 libdrm2 libgbm1 \
+   # plus Bun canary on the device: curl -fsSL https://bun.sh/install | bash -s "canary"
      libxkbcommon0 libpango-1.0-0 libcairo2 libasound2t64 libatk1.0-0t64 \
      libatk-bridge2.0-0t64 libcups2t64 wlopm
    ldd node_modules/electron/dist/electron | grep "not found"   # fix stragglers

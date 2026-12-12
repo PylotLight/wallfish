@@ -10,7 +10,7 @@ flowchart LR
         OS --> EL
     end
     subgraph Server["Portal server (cluster k8s today; embedded on-panel optional)"]
-        PS["portal/server.py<br/>state machine · registry · rules"]
+        PS["portal/server.ts (Bun)<br/>state machine · registry · rules"]
         WEB["Glass web UI<br/>portal/ static files"]
         PS --- WEB
     end
@@ -23,7 +23,7 @@ flowchart LR
 ```
 
 The panel is a **thin client** by default: it renders what the server says
-and reports touch back. The server is small enough (Python stdlib, one file)
+and reports touch back. The server is small enough (Bun/TypeScript, one file)
 to also run *embedded on the panel* itself (`WALL_EMBEDDED_SERVER=1` in the
 Electron shell) — same code, different topology. Decide per deployment:
 central = many panels, one brain, mains-powered server always on;
@@ -37,7 +37,7 @@ embedded = standalone panel, works with only the LAN broker reachable.
 | Compositor | Cage (wlroots/Wayland) | Single-app kiosk compositor, no desktop. X11+Openbox is the fallback route. |
 | Panel shell | Electron **46.0.0-beta.3** (pinned) | Fullscreen/lockdown/power hooks; preload bridge for touch. Beta because that's the current release line; stable 45.x is the fallback pin. |
 | UI | Vanilla HTML/CSS/JS, glass design system | No framework build step; container-query units scale type to the panel. Same code in browser and Electron. Screenshots in `electron/shots/`. |
-| Portal server | Python 3 stdlib only (`portal/server.py`) | Zero dependencies: HTTP server, MQTT client, LIFX client, RSS/weather fetchers, art server. Runs anywhere Python does. |
+| Portal server | Bun + TypeScript, zero dependencies (`portal/server.ts`) | `Bun.serve` HTTP, hand-rolled MQTT + LIFX clients over native sockets, fetch-based weather/news, art server. Runs via `bun run`, JIT-compiled binary, or canary AOT binary (ADR 0005). |
 | Broker | Mosquitto | The automation backbone every device speaks. |
 | Device adapters | LIFX LAN (in-server), MQTT-generic (registry) | New device types = new registry entry or a small adapter function. Optional complex logic later: Node-RED on the same broker (logic only, not UI). |
 | External data | Open-Meteo (no key), RSS feeds, optional Immich proxy | All fetched server-side and cached; panel never calls the internet directly. |

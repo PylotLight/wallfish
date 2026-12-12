@@ -13,8 +13,8 @@ renders the same UI fullscreen and was screenshot-verified headless.
 ## Layout
 
 ```
-portal/      Portal server (Python stdlib) + glass web UI
-             server.py · portal.json (device/topic registry) · index/app/style
+portal/      Portal server (Bun/TypeScript, zero deps) + glass web UI
+             server.ts · portal.json (device/topic registry) · index/app/style
 electron/    Minimal Electron kiosk shell (fullscreen, lockdown, display-power hooks)
 deploy/      Kubernetes test deployment (namespace kiosk-test) + apply.sh
 art/         Local artwork files (served by the portal; user content, not tracked)
@@ -38,7 +38,7 @@ kubectl delete namespace kiosk-test   # teardown
 Local portal only (needs a reachable Mosquitto; LIFX works LAN-wide):
 
 ```bash
-ART_DIR=$PWD/art PORT=18081 MQTT_HOST=192.168.1.10 python3 portal/server.py
+ART_DIR=$PWD/art PORT=18081 MQTT_HOST=192.168.1.10 bun run portal/server.ts
 # → http://127.0.0.1:18081   (append ?kiosk=1 for panel-only view)
 ```
 

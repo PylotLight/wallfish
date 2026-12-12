@@ -1,0 +1,859 @@
+/**
+ * Wall Portal server — Bun/TypeScript, zero dependencies.
+ *
+ * Server-authoritative state machine (off/art/dashboard), MQTT publish/subscribe,
+ * LIFX LAN adapter, weather/news fetchers, art serving (local + generated +
+ * optional Immich proxy). Runs identically via `bun run server.ts`, as a
+ * JIT-compiled binary (`bun build --compile --bytecode`), or as a canary
+ * AOT binary (`bun compile`, machine code, no JIT). Static UI files and
+ * portal.json are embedded in compiled builds via file/JSON imports;
+ * on-disk portal.json next to the source/executable overrides the bundled copy.
+ */
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import * as net from "node:net";
+import * as dgram from "node:dgram";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+import bundledConfig from "./portal.json" with { type: "json" };
+import indexHtmlFile from "./index.html" with { type: "file" };
+import appJsFile from "./app.js" with { type: "file" };
+import styleCssFile from "./style.css" with { type: "file" };
+
+const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
+const ART_DIR = process.env.ART_DIR || "/art";
+const MQTT_HOST = process.env.MQTT_HOST || "mosquitto";
+const MQTT_PORT = Number(process.env.MQTT_PORT || "1883");
+const PORT = Number(process.env.PORT || "8080");
+
+interface Device {
+  id: string; name: string; type: string; room?: string; icon?: string;
+  serial?: string; ip?: string;
+  state_topic?: string; command_topic?: string;
+  payload_on?: string; payload_off?: string;
+  unit?: string; initial_on?: boolean; initial_value?: number;
+  on: boolean; value?: number;
+  brightness_pct?: number | null; kelvin?: number | null;
+  hue?: number | null; saturation_pct?: number | null;
+  available?: boolean; label?: string;
+}
+interface Sensor { id: string; name: string; unit?: string; state_topic?: string; value: string | null }
+interface Rule { name?: string; trigger_topic: string; trigger_payload: string; publish_topic: string; payload: string }
+interface Scene { id: string; name: string; icon?: string; command_topic?: string }
+interface PortalConfig {
+  weather?: { latitude: number; longitude: number; timezone: string; label: string };
+  art?: { interval_seconds?: number; generated_count?: number };
+  news?: { feeds?: { label: string; url: string }[]; max_items?: number; refresh_seconds?: number };
+  immich?: { enabled?: boolean; base_url?: string; count?: number };
+  lifx?: { scan_cidr?: string; poll_seconds?: number };
+  devices?: any[];
+  sensors?: any[];
+  scenes?: Scene[];
+  presence_topic?: string;
+  rules?: Rule[];
+}
+
+function loadConfig(): PortalConfig {
+  try {
+    const p = process.env.WALL_PORTAL_CONFIG || path.join(APP_DIR, "portal.json");
+    if (existsSync(p)) return JSON.parse(readFileSync(p, "utf8")) as PortalConfig;
+  } catch { /* fall through to bundled */ }
+  return bundledConfig as PortalConfig;
+}
+const CONFIG = loadConfig();
+
+const events: string[] = [];
+let lastMqttFailLog = 0;
+function logEvent(msg: string): void {
+  const ts = new Date().toLocaleTimeString("en-AU", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  events.unshift(`${ts} ${msg}`);
+  if (events.length > 50) events.length = 50;
+  console.log(`[${ts}] ${msg}`);
+}
+function logMqttFail(e: unknown, topic: string): void {
+  const now = Date.now() / 1000;
+  if (now - lastMqttFailLog > 60) { lastMqttFailLog = now; logEvent(`MQTT problem (${topic}): ${e}`); }
+}
+
+const devices = new Map<string, Device>();
+for (const raw of CONFIG.devices || []) {
+  const dev: Device = { ...raw, on: Boolean(raw.initial_on) };
+  if (dev.type === "climate") dev.value = Number(raw.initial_value ?? 21);
+  if (dev.type === "lifx") Object.assign(dev, { brightness_pct: null, kelvin: null, hue: null, saturation_pct: null, available: false });
+  devices.set(dev.id, dev);
+}
+const sensors = new Map<string, Sensor>();
+for (const s of CONFIG.sensors || []) sensors.set(s.id, { ...s, value: null });
+
+const START = Math.floor(Date.now() / 1000);
+const state = {
+  version: 0, mode: "off", manual_off: false, presence: false,
+  presence_since: START, mode_since: START, last_touch: START, idle_seconds: 60,
+};
+const weather: { data: any; fetched: number } = { data: null, fetched: 0 };
+const newsState: { items: any[]; fetched: number } = { items: [], fetched: 0 };
+const immichCache: { items: any[]; fetched: number } = { items: [], fetched: 0 };
+
+// ------------------------------------------------------------------ MQTT client
+function encLen(n: number): number[] {
+  const out: number[] = [];
+  do { let b = n % 128; n = Math.floor(n / 128); if (n > 0) b |= 0x80; out.push(b); } while (n > 0);
+  return out;
+}
+function mqttPacket(first: number, body: Buffer): Buffer {
+  return Buffer.concat([Buffer.from([first, ...encLen(body.length)]), body]);
+}
+interface MqttPacket { type: number; flags: number; body: Buffer }
+// Unique per process instance: a duplicate/stale instance (dev server vs
+// cluster pod during rollouts) must not session-takeover the live one.
+const MQTT_CLIENT_ID = `wallportal-${process.pid}-${Math.floor(Math.random() * 0xffff).toString(16)}`;
+
+class Mqtt {
+  sock: net.Socket | null = null;
+  buf: Buffer = Buffer.alloc(0);
+  connected = false;
+  lastPing = Date.now();
+  topics: string[];
+  onMessage: (topic: string, payload: string) => void;
+  private connackResolve: (() => void) | null = null;
+
+  constructor(topics: string[], onMessage: (t: string, p: string) => void) {
+    this.topics = topics; this.onMessage = onMessage;
+  }
+
+  private tryExtract(): MqttPacket | null {
+    const b = this.buf;
+    if (b.length < 2) return null;
+    let idx = 1, mult = 1, len = 0;
+    for (;;) {
+      if (b.length <= idx) return null;
+      const byte = b[idx++];
+      len += (byte & 0x7f) * mult; mult *= 128;
+      if (!(byte & 0x80)) break;
+    }
+    if (b.length < idx + len) return null;
+    const pkt = { type: b[0] >> 4, flags: b[0] & 0x0f, body: b.subarray(idx, idx + len) };
+    this.buf = b.subarray(idx + len);
+    return pkt;
+  }
+
+  private handle(pkt: MqttPacket): void {
+    if (pkt.type === 2) { // CONNACK
+      if (this.connackResolve) { const r = this.connackResolve; this.connackResolve = null; r(); }
+    } else if (pkt.type === 3) { // PUBLISH
+      const tlen = pkt.body.readUInt16BE(0);
+      const topic = pkt.body.subarray(2, 2 + tlen).toString();
+      let off = 2 + tlen;
+      const qos = (pkt.flags >> 1) & 0x3;
+      if (qos > 0) off += 2;
+      const payload = pkt.body.subarray(off).toString();
+      try { this.onMessage(topic, payload); } catch (e) { logEvent(`MQTT handler error (${topic}): ${e}`); }
+    }
+  }
+
+  private subscribe(): void {
+    const id = Buffer.from([0, 1]);
+    const parts: Buffer[] = [id];
+    for (const t of this.topics) {
+      const tb = Buffer.from(t);
+      parts.push(Buffer.from([(tb.length >> 8) & 0xff, tb.length & 0xff]), tb, Buffer.from([0]));
+    }
+    this.sock?.write(mqttPacket(0x82, Buffer.concat(parts)));
+  }
+
+  publish(topic: string, payload: string, retain = false): boolean {
+    const tb = Buffer.from(topic);
+    const body = Buffer.concat([Buffer.from([(tb.length >> 8) & 0xff, tb.length & 0xff]), tb, Buffer.from(payload)]);
+    const pkt = mqttPacket(0x30 | (retain ? 1 : 0), body);
+    if (this.connected && this.sock) {
+      try { this.sock.write(pkt); return true; } catch (e) { logMqttFail(e, topic); this.connected = false; }
+    }
+    // one-shot fallback (distinct client id so it doesn't kick the persistent connection)
+    try {
+      const cid = Buffer.from(MQTT_CLIENT_ID + "-pub");
+      const varPart = Buffer.concat([Buffer.from("\x00\x04MQTT\x04\x02\x00\x3c", "binary"),
+        Buffer.from([(cid.length >> 8) & 0xff, cid.length & 0xff]), cid]);
+      const s = net.createConnection(MQTT_PORT, MQTT_HOST);
+      s.on("error", () => {});
+      s.write(mqttPacket(0x10, varPart));
+      const t = setTimeout(() => { try { s.write(pkt); s.write(Buffer.from([0xe0, 0])); } catch {} }, 120);
+      setTimeout(() => { clearTimeout(t); try { s.destroy(); } catch {} }, 1200);
+      return true;
+    } catch (e) { logMqttFail(e, topic); return false; }
+  }
+
+  async runLoop(): Promise<void> {
+    for (;;) {
+      try {
+        await this.connectOnce();
+        // connected: ping timer handled in the read loop below
+        for (;;) {
+          if (Date.now() - this.lastPing > 20000 && this.sock) {
+            this.sock.write(Buffer.from([0xc0, 0]));
+            this.lastPing = Date.now();
+          }
+          await new Promise((r) => setTimeout(r, 1000));
+          if (!this.connected) throw new Error("disconnected");
+        }
+      } catch (e) {
+        if (this.connected) logEvent(`MQTT connection lost (${e}); will reconnect`);
+        else logMqttFail(e, "connect");
+        this.connected = false;
+        try { this.sock?.destroy(); } catch {}
+        this.sock = null;
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    }
+  }
+
+  private connectOnce(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const sock = net.createConnection(MQTT_PORT, MQTT_HOST);
+      this.sock = sock;
+      this.buf = Buffer.alloc(0);
+      const timer = setTimeout(() => reject(new Error("connect+CONNACK timeout")), 5000);
+      sock.on("connect", () => {
+        const cid = Buffer.from(MQTT_CLIENT_ID);
+        const varPart = Buffer.concat([Buffer.from("\x00\x04MQTT\x04\x02\x00\x3c", "binary"),
+          Buffer.from([(cid.length >> 8) & 0xff, cid.length & 0xff]), cid]);
+        sock.write(mqttPacket(0x10, varPart));
+      });
+      sock.on("data", (chunk: Buffer) => {
+        this.buf = Buffer.concat([this.buf, chunk]);
+        let pkt: MqttPacket | null;
+        while ((pkt = this.tryExtract()) !== null) {
+          if (pkt.type === 2 && this.connackResolve) {
+            this.connected = true;
+            this.lastPing = Date.now();
+            this.subscribe();
+            logEvent(`MQTT connected, subscribed to ${this.topics.length} topics`);
+            const r = this.connackResolve; this.connackResolve = null; r();
+          } else this.handle(pkt);
+        }
+      });
+      sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+      sock.on("close", () => {
+        clearTimeout(timer);
+        if (this.connected) { this.connected = false; reject(new Error("closed")); }
+      });
+      this.connackResolve = () => { clearTimeout(timer); resolve(); };
+    });
+  }
+}
+
+function subscriptionTopics(): string[] {
+  const topics = new Set<string>();
+  if (CONFIG.presence_topic) topics.add(CONFIG.presence_topic);
+  for (const d of devices.values()) {
+    if (d.state_topic) topics.add(d.state_topic);
+    if (d.type === "lifx" && d.command_topic) topics.add(d.command_topic);
+  }
+  for (const s of sensors.values()) if (s.state_topic) topics.add(s.state_topic);
+  for (const r of CONFIG.rules || []) if (r.trigger_topic) topics.add(r.trigger_topic);
+  return [...topics];
+}
+
+let mqtt: Mqtt;
+function publish(topic: string, payload: string, retain = false): boolean { return mqtt.publish(topic, payload, retain); }
+
+function publishAllState(reason = ""): void {
+  publish("wallportal/availability", "online", true);
+  publish("wallportal/mode", state.mode, true);
+  publish("wallportal/presence", state.presence ? "PRESENT" : "AWAY", true);
+  publish("wallportal/last_touch_epoch", String(state.last_touch), true);
+  publish("wallportal/idle_seconds", String(state.idle_seconds), true);
+  for (const d of devices.values()) {
+    if (!d.state_topic) continue;
+    if (d.type === "climate") publish(d.state_topic, String(d.value), true);
+    else publish(d.state_topic, d.on ? (d.payload_on || "ON") : (d.payload_off || "OFF"), true);
+  }
+  if (reason) publish("wallportal/activity", reason);
+}
+
+// ------------------------------------------------------------- LIFX LAN client
+// Mirrors lifx-cli packet.ts/client.ts: UDP 56700, GetColor 101 -> LightState 107,
+// SetLightPower 117 / SetColor 102 with ack_required (expect Acknowledgement 45).
+const LIFX_PORT = 56700;
+const LIFX_SOURCE = 2 + Math.floor(Math.random() * 0x7fffffff);
+const lifxSeq = new Map<string, number>();
+let lifxSock: dgram.Socket | null = null;
+const lifxPending = new Map<string, { resolve: (p: LifxPacket) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout>; expect?: number; sequence: number }>();
+const lifxCollectors = new Set<(p: LifxPacket, addr: string) => void>();
+
+interface LifxPacket { type: number; payload: Buffer; source: number; sequence: number; serial: string | null }
+
+function lifxEncode(type: number, payload: Buffer, serial: string | null, sequence: number, tagged = false, ack = false): Buffer {
+  const buf = Buffer.alloc(36 + payload.length);
+  buf.writeUInt16LE(buf.length, 0);
+  buf.writeUInt16LE(1024 | (1 << 12) | ((tagged ? 1 : 0) << 13), 2);
+  buf.writeUInt32LE(LIFX_SOURCE >>> 0, 4);
+  if (serial) Buffer.from(serial, "hex").copy(buf, 8, 0, 6);
+  buf[22] = ack ? 2 : 0;
+  buf[23] = sequence & 0xff;
+  buf.writeUInt16LE(type, 32);
+  payload.copy(buf, 36);
+  return buf;
+}
+function lifxDecode(data: Buffer): LifxPacket | null {
+  if (data.length < 36) return null;
+  const size = data.readUInt16LE(0);
+  if (size < 36 || size > data.length) return null;
+  const proto = data.readUInt16LE(2);
+  if ((proto & 0x0fff) !== 1024 || ((proto >> 12) & 1) !== 1) return null;
+  const serialHex = data.subarray(8, 14).toString("hex");
+  return { type: data.readUInt16LE(32), payload: data.subarray(36, size),
+           source: data.readUInt32LE(4), sequence: data[23],
+           serial: /^0+$/.test(serialHex) ? null : serialHex };
+}
+function lifxSocket(): dgram.Socket {
+  if (!lifxSock) {
+    lifxSock = dgram.createSocket("udp4");
+    lifxSock.on("error", () => {});
+    lifxSock.on("message", (msg: Buffer, rinfo: dgram.RemoteInfo) => {
+      const pkt = lifxDecode(msg);
+      if (!pkt || pkt.source !== LIFX_SOURCE) return;
+      for (const c of [...lifxCollectors]) { try { c(pkt, rinfo.address); } catch {} }
+      for (const [key, p] of [...lifxPending]) {
+        if (p.sequence === pkt.sequence && (p.expect === undefined || p.expect === pkt.type)) {
+          lifxPending.delete(key); clearTimeout(p.timer); p.resolve(pkt); break;
+        }
+      }
+    });
+    lifxSock.bind(0);
+  }
+  return lifxSock;
+}
+function lifxNextSeq(key: string): number {
+  const next = ((lifxSeq.get(key) ?? 0) + 1) & 0xff;
+  lifxSeq.set(key, next);
+  return next;
+}
+async function lifxRequest(ip: string, serial: string | null, type: number, payload: Buffer = Buffer.alloc(0),
+                           expect?: number, timeoutMs = 1200, retries = 1, ack = false, tagged = false): Promise<LifxPacket> {
+  const sock = lifxSocket();
+  const sequence = lifxNextSeq(serial || ip);
+  const buf = lifxEncode(type, payload, serial, sequence, tagged, ack);
+  let lastErr: Error | null = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await new Promise<LifxPacket>((resolve, reject) => {
+        const key = `${ip}:${sequence}:${Math.random()}`;
+        const timer = setTimeout(() => { lifxPending.delete(key); reject(new Error(`timeout waiting for ${ip}`)); }, timeoutMs);
+        lifxPending.set(key, { resolve, reject, timer, expect, sequence });
+        sock.send(buf, LIFX_PORT, ip, (err?: Error | null) => {
+          if (err) { const p = lifxPending.get(key); if (p) { lifxPending.delete(key); clearTimeout(p.timer); reject(err); } }
+        });
+      });
+    } catch (e) { lastErr = e instanceof Error ? e : new Error(String(e)); }
+  }
+  throw lastErr || new Error("lifx request failed");
+}
+
+interface LifxState { on: boolean; hue: number; saturation_pct: number; brightness_pct: number; kelvin: number; label: string }
+async function lifxGetState(dev: Device): Promise<LifxState> {
+  const r = await lifxRequest(dev.ip!, dev.serial || null, 101, Buffer.alloc(0), 107);
+  const p = r.payload;
+  const hueRaw = p.readUInt16LE(0), satRaw = p.readUInt16LE(2), brightRaw = p.readUInt16LE(4), kelvin = p.readUInt16LE(6);
+  const power = p.readUInt16LE(10);
+  const label = p.subarray(12, 44).toString().split("\0")[0];
+  return { on: power > 0, hue: Math.round(hueRaw * 360 / 0x10000),
+           saturation_pct: Math.round(satRaw / 0xffff * 100),
+           brightness_pct: Math.round(brightRaw / 0xffff * 100), kelvin, label };
+}
+async function lifxSet(dev: Device, type: number, payload: Buffer): Promise<boolean> {
+  try { await lifxRequest(dev.ip!, dev.serial || null, type, payload, 45, 800, 2, true); return true; }
+  catch { return false; }
+}
+async function lifxSetPower(dev: Device, on: boolean, durationMs = 400): Promise<boolean> {
+  const payload = Buffer.alloc(6);
+  payload.writeUInt16LE(on ? 0xffff : 0, 0);
+  payload.writeUInt32LE(Math.max(0, Math.round(durationMs)), 2);
+  const ack = await lifxSet(dev, 117, payload);
+  logEvent(`lifx ${dev.name} power -> ${on ? "ON" : "OFF"} (ack=${ack})`);
+  return ack;
+}
+async function lifxSetColor(dev: Device, hueDeg: number, satPct: number, brightPct: number, kelvin: number, durationMs = 400): Promise<boolean> {
+  const pct = (v: number) => Math.round(Math.max(0, Math.min(100, Number(v))) / 100 * 0xffff);
+  const payload = Buffer.alloc(13);
+  payload.writeUInt16LE(Math.round(((Number(hueDeg) % 360) / 360) * 0x10000) % 0x10000, 1);
+  payload.writeUInt16LE(pct(satPct), 3);
+  payload.writeUInt16LE(pct(brightPct), 5);
+  payload.writeUInt16LE(Math.round(Number(kelvin)), 7);
+  payload.writeUInt32LE(Math.max(0, Math.round(durationMs)), 9);
+  const ack = await lifxSet(dev, 102, payload);
+  logEvent(`lifx ${dev.name} color -> h=${hueDeg} s=${satPct} b=${brightPct} k=${kelvin} (ack=${ack})`);
+  return ack;
+}
+async function lifxScan(cidr: string): Promise<void> {
+  let hosts: string[] = [];
+  try {
+    const m = cidr.match(/^(\d{1,3}\.){3}\d{1,3}\/(\d{1,2})$/);
+    if (!m) throw new Error("bad cidr");
+    const prefix = Number(m[2]);
+    if (prefix < 24 || prefix > 32) throw new Error("cidr too large");
+    const parts = cidr.split("/")[0].split(".").map(Number);
+    const base = ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0;
+    const network = (base & ((0xffffffff << (32 - prefix)) >>> 0)) >>> 0;
+    const count = 1 << (32 - prefix);
+    for (let i = 1; i < count - 1; i++) {
+      const v = (network + i) >>> 0;
+      hosts.push(`${(v >>> 24) & 255}.${(v >>> 16) & 255}.${(v >>> 8) & 255}.${v & 255}`);
+    }
+  } catch (e) { logEvent(`lifx scan skipped (${cidr}): ${e}`); return; }
+  const found = new Map<string, string>();
+  const collector = (pkt: LifxPacket, addr: string) => {
+    if (pkt.type === 3 && pkt.serial && pkt.serial !== "000000000000") found.set(pkt.serial, addr);
+  };
+  lifxCollectors.add(collector);
+  const sock = lifxSocket();
+  for (const ip of hosts) {
+    const seq = lifxNextSeq(`discover:${ip}`);
+    try { sock.send(lifxEncode(2, Buffer.alloc(0), null, seq, true), LIFX_PORT, ip); } catch {}
+  }
+  await new Promise((r) => setTimeout(r, 4000));
+  lifxCollectors.delete(collector);
+  for (const d of devices.values()) {
+    if (d.type === "lifx" && d.serial && found.has(d.serial) && found.get(d.serial) !== d.ip) {
+      logEvent(`lifx ${d.name} ip ${d.ip} -> ${found.get(d.serial)} (scan)`);
+      d.ip = found.get(d.serial);
+    }
+  }
+  logEvent(`lifx scan ${cidr}: ${found.size} device(s) answered`);
+}
+async function lifxPollLoop(): Promise<void> {
+  const cfg = CONFIG.lifx || {};
+  if (cfg.scan_cidr) await lifxScan(cfg.scan_cidr);
+  const pollS = Number(cfg.poll_seconds || 20);
+  for (;;) {
+    for (const dev of [...devices.values()].filter((d) => d.type === "lifx")) {
+      try {
+        const st = await lifxGetState(dev);
+        let changed = false;
+        for (const k of ["on", "brightness_pct", "kelvin", "hue", "saturation_pct"] as const) {
+          if ((dev as any)[k] !== st[k]) changed = true;
+          (dev as any)[k] = st[k];
+        }
+        if (!dev.available) { dev.available = true; changed = true; }
+        dev.label = st.label;
+        if (changed) {
+          state.version++;
+          logEvent(`lifx ${dev.name}: ${st.on ? "ON" : "OFF"} ${st.brightness_pct}% ${st.kelvin}K`);
+          if (dev.state_topic) publish(dev.state_topic, st.on ? "ON" : "OFF", true);
+        }
+      } catch (e) {
+        if (dev.available) logEvent(`lifx ${dev.name} unreachable (${e})`);
+        dev.available = false;
+      }
+    }
+    await new Promise((r) => setTimeout(r, pollS * 1000));
+  }
+}
+
+// ------------------------------------------------------------- state machine
+function setModeLocked(newMode: string, why: string): boolean {
+  if (state.mode !== newMode) {
+    state.mode = newMode;
+    state.mode_since = Math.floor(Date.now() / 1000);
+    state.version++;
+    logEvent(`mode -> ${newMode} (${why})`);
+    return true;
+  }
+  return false;
+}
+function evaluate(): boolean {
+  const now = Math.floor(Date.now() / 1000);
+  if (state.manual_off) return setModeLocked("off", "manual night/off");
+  if (state.mode === "dashboard" && now - state.last_touch > state.idle_seconds)
+    return setModeLocked("art", `idle > ${state.idle_seconds}s`);
+  if (state.mode === "art" && !state.presence && now - state.mode_since > state.idle_seconds)
+    return setModeLocked("off", "no presence");
+  if (state.mode === "off" && state.presence)
+    return setModeLocked("art", "presence");
+  return false;
+}
+setInterval(() => {
+  if (evaluate()) { publish("wallportal/mode", state.mode, true); publish("wallportal/activity", "mode-change"); }
+}, 1000);
+
+function applyPresence(present: boolean, source: string): void {
+  if (state.presence !== present) {
+    state.presence = present;
+    state.presence_since = Math.floor(Date.now() / 1000);
+    state.version++;
+    logEvent(`presence ${present ? "ON" : "OFF"} (${source})`);
+  }
+  if (present) state.manual_off = false;
+  const changed = evaluate();
+  publish("wallportal/presence", present ? "PRESENT" : "AWAY", true);
+  if (changed) publish("wallportal/mode", state.mode, true);
+}
+
+function onMqttMessage(topic: string, payloadRaw: string): void {
+  const p = payloadRaw.trim();
+  for (const r of CONFIG.rules || []) {
+    if (r.trigger_topic === topic && p === String(r.trigger_payload).trim()) {
+      if (publish(r.publish_topic, String(r.payload))) {
+        logEvent(`rule '${r.name || ""}' fired: ${r.publish_topic} <- ${r.payload}`);
+        for (const d of devices.values()) {
+          if (d.command_topic === r.publish_topic && d.type !== "climate") {
+            d.on = String(r.payload) === d.payload_on;
+            state.version++;
+          }
+        }
+      }
+    }
+  }
+  if (topic === CONFIG.presence_topic) {
+    applyPresence(["PRESENT", "ON", "TRUE", "1", "OCCUPIED", "HOME"].includes(p.toUpperCase()), "mqtt");
+    return;
+  }
+  for (const d of devices.values()) {
+    if (d.type === "lifx" && d.command_topic === topic) {
+      const want = p === d.payload_on;
+      d.on = want; state.version++;
+      logEvent(`lifx ${d.name} MQTT command -> ${want ? "ON" : "OFF"}`);
+      void lifxSetPower(d, want, 400);
+      return;
+    }
+  }
+  for (const d of devices.values()) {
+    if (d.state_topic === topic) {
+      if (d.type === "climate") { const v = Number(p); if (!Number.isNaN(v)) d.value = v; }
+      else d.on = p === d.payload_on;
+      state.version++;
+      logEvent(`device ${d.id} state <- ${p} (${topic})`);
+    }
+  }
+  for (const s of sensors.values()) {
+    if (s.state_topic === topic) { s.value = p; state.version++; logEvent(`sensor ${s.id} <- ${p}`); }
+  }
+}
+mqtt = new Mqtt(subscriptionTopics(), onMqttMessage);
+
+// ---------------------------------------------------------------- weather/news
+const WEATHER_LABELS: Record<number, string> = {
+  0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "fog",
+  51: "light drizzle", 53: "drizzle", 55: "drizzle", 61: "light rain", 63: "rain", 65: "heavy rain",
+  71: "light snow", 73: "snow", 75: "heavy snow", 80: "showers", 81: "showers", 82: "heavy showers",
+  95: "thunderstorm", 96: "thunderstorm", 99: "thunderstorm",
+};
+async function fetchWeather(): Promise<void> {
+  const w = CONFIG.weather;
+  if (!w) return;
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${w.latitude}&longitude=${w.longitude}` +
+    `&current=temperature_2m,weather_code&timezone=${encodeURIComponent(w.timezone)}` +
+    `&daily=temperature_2m_max,temperature_2m_min,weather_code`;
+  try {
+    const data: any = await (await fetch(url)).json();
+    const cur = data.current || {}, daily = data.daily || {};
+    weather.data = {
+      temp_c: cur.temperature_2m, code: cur.weather_code,
+      label: WEATHER_LABELS[cur.weather_code] || "",
+      max_c: daily.temperature_2m_max?.[0] ?? null, min_c: daily.temperature_2m_min?.[0] ?? null,
+      place: w.label || "",
+    };
+    weather.fetched = Date.now() / 1000;
+  } catch (e) { logEvent(`weather fetch failed: ${e}`); }
+}
+setInterval(() => { void fetchWeather(); }, 900_000);
+
+function stripTags(s: string): string {
+  return s.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/<[^>]*>/g, "")
+    .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").trim();
+}
+function rssItems(xml: string, feedLabel: string): any[] {
+  const blocks = xml.split(/<item[\s>]/).slice(1).map((b) => b.split("</item>")[0]);
+  const entBlocks = blocks.length ? blocks : xml.split(/<entry[\s>]/).slice(1).map((b) => b.split("</entry>")[0]);
+  const grab = (b: string, tag: string) => {
+    const m = b.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`));
+    return m ? stripTags(m[1]) : "";
+  };
+  const out: any[] = [];
+  for (const b of entBlocks) {
+    const title = grab(b, "title");
+    if (!title) continue;
+    out.push({ feed: feedLabel, title, published: grab(b, "pubDate") || grab(b, "published"),
+               link: grab(b, "link") });
+  }
+  return out;
+}
+async function fetchNews(): Promise<void> {
+  const cfg = CONFIG.news || {};
+  const perFeed: any[][] = [];
+  for (const feed of cfg.feeds || []) {
+    try {
+      const xml = await (await fetch(feed.url, { headers: { "User-Agent": "wallportal/1.0" } })).text();
+      perFeed.push(rssItems(xml, feed.label));
+    } catch (e) { logEvent(`news fetch failed (${feed.label}): ${e}`); }
+  }
+  const max = Number(cfg.max_items || 14);
+  const items: any[] = [];
+  let idx = 0;
+  for (;;) {
+    let progressed = false;
+    for (const list of perFeed) {
+      if (idx < list.length && items.length < max) { items.push(list[idx]); progressed = true; }
+    }
+    if (!progressed) break;
+    idx++;
+  }
+  if (items.length) {
+    newsState.items = items;
+    newsState.fetched = Date.now() / 1000;
+    logEvent(`news: ${items.length} headlines cached`);
+  }
+}
+setInterval(() => { void fetchNews(); }, Number((CONFIG.news || {}).refresh_seconds || 1800) * 1000);
+
+// ----------------------------------------------------------------------- immich
+async function immichItems(force = false): Promise<any[]> {
+  const cfg = CONFIG.immich || {};
+  if (!cfg.enabled || !cfg.base_url) return [];
+  const now = Date.now() / 1000;
+  if (!force && immichCache.items.length && now - immichCache.fetched < 600) return immichCache.items;
+  const key = process.env.IMMICH_API_KEY || "";
+  if (!key) { logEvent("immich enabled but IMMICH_API_KEY is not set"); return []; }
+  try {
+    const res = await fetch(`${cfg.base_url.replace(/\/$/, "")}/api/assets/random?count=${Number(cfg.count || 5)}`,
+      { headers: { "x-api-key": key, "Accept": "application/json" } });
+    const assets: any[] = await res.json();
+    immichCache.items = assets.filter((a) => a?.id).map((a) => ({ url: `/art/immich/${a.id}`, label: `immich ${String(a.id).slice(0, 8)}` }));
+    immichCache.fetched = now;
+    logEvent(`immich: fetched ${immichCache.items.length} random assets`);
+    return immichCache.items;
+  } catch (e) { logEvent(`immich fetch failed: ${e}`); return immichCache.items; }
+}
+
+// ---------------------------------------------------------------- generated art
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function genSvg(seed: number): string {
+  const rng = mulberry32(seed * 7919 + 13);
+  const ri = (lo: number, hi: number) => Math.floor(rng() * (hi - lo + 1)) + lo;
+  const pick = <T,>(arr: T[]): T => arr[Math.floor(rng() * arr.length)];
+  const palettes: [string, string, string][] = [
+    ["#0f2027", "#2c5364", "#ffd89b"], ["#41295a", "#2f0743", "#f7971e"],
+    ["#134e5e", "#71b280", "#f1f2b5"], ["#232526", "#414345", "#e0e7ff"],
+    ["#3a1c71", "#d76d77", "#ffaf7b"], ["#0ba360", "#3cba92", "#eaffea"],
+    ["#7f7fd5", "#86a8e7", "#91eae4"], ["#141e30", "#243b55", "#f6d365"],
+  ];
+  const [a, b, accent] = palettes[seed % palettes.length];
+  const shapes: string[] = [];
+  for (let i = 0; i < 7; i++) {
+    const cx = ri(100, 1820), cy = ri(80, 1000), r = ri(40, 320);
+    const color = pick([accent, "#ffffff", a, b]);
+    const op = (0.15 + rng() * 0.7).toFixed(2);
+    shapes.push(rng() < 0.55
+      ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${color}" opacity="${op}"/>`
+      : `<rect x="${cx - r}" y="${cy - Math.floor(r / 2)}" width="${2 * r}" height="${r}" rx="18" fill="${color}" opacity="${op}"/>`);
+  }
+  const y0 = ri(550, 800);
+  shapes.push(`<path d="M0 ${y0} Q 480 ${y0 - 260} 960 ${y0} T 1920 ${y0 - 120} V1080 H0 Z" fill="${a}" opacity="0.55"/>`);
+  shapes.push(`<path d="M0 ${y0 + 180} Q 640 ${y0 - 60} 1280 ${y0 + 140} T 1920 ${y0 + 40} V1080 H0 Z" fill="#000000" opacity="0.35"/>`);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">` +
+    `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs>` +
+    `<rect width="1920" height="1080" fill="url(#g)"/>${shapes.join("")}` +
+    `<text x="48" y="1032" font-family="sans-serif" font-size="30" fill="#ffffff" opacity="0.75">generated art #${seed} · portal sample</text></svg>`;
+}
+
+function publicState(): any {
+  const s: any = {
+    ...state,
+    devices: [...devices.values()].map((d) => ({
+      id: d.id, name: d.name, type: d.type, room: d.room, icon: d.icon, unit: d.unit,
+      on: d.on, value: d.value, brightness_pct: d.brightness_pct, kelvin: d.kelvin,
+      hue: d.hue, saturation_pct: d.saturation_pct, available: d.available,
+    })),
+    sensors: [...sensors.values()].map((s) => ({ id: s.id, name: s.name, unit: s.unit, value: s.value })),
+    scenes: CONFIG.scenes || [],
+    server_time: Math.floor(Date.now() / 1000),
+    events: [...events],
+    weather: weather.data,
+    news: newsState.items,
+    mqtt_connected: mqtt.connected,
+    uptime_seconds: Math.floor(Date.now() / 1000) - START,
+  };
+  return s;
+}
+const jsonRes = (obj: unknown) => Response.json(obj, { headers: { "Cache-Control": "no-store" } });
+
+// ---------------------------------------------------------------------- HTTP
+const STATIC_FILES: Record<string, string> = {
+  "/": indexHtmlFile as unknown as string,
+  "/index.html": indexHtmlFile as unknown as string,
+  "/app.js": appJsFile as unknown as string,
+  "/style.css": styleCssFile as unknown as string,
+};
+
+async function handlePost(path: string, req: Request): Promise<Response> {
+  let data: any = {};
+  try { data = await req.json(); } catch { data = {}; }
+
+  if (path === "/api/event") { logEvent(String(data.msg || "").slice(0, 200)); return jsonRes({ ok: true }); }
+
+  if (path === "/api/touch") {
+    state.last_touch = Math.floor(Date.now() / 1000);
+    state.manual_off = false;
+    if (!state.presence) { state.presence = true; state.presence_since = state.last_touch; }
+    setModeLocked("dashboard", "touch");
+    logEvent("touch -> dashboard");
+    publishAllState("touch");
+  } else if (path === "/api/presence") {
+    applyPresence(Boolean(data.present), "simulator");
+  } else if (path === "/api/light") {
+    const dev = devices.get(String(data.id || ""));
+    const on = Boolean(data.on);
+    state.last_touch = Math.floor(Date.now() / 1000);
+    if (dev && dev.type !== "climate") { dev.on = on; state.version++; }
+    if (dev && dev.type === "lifx") {
+      logEvent(`device ${dev.id} (lifx) -> ${on ? "ON" : "OFF"}`);
+      void lifxSetPower(dev, on, 400);
+    } else if (dev && dev.command_topic) {
+      const payload = on ? (dev.payload_on || "ON") : (dev.payload_off || "OFF");
+      publish(dev.command_topic, payload);
+      logEvent(`device ${dev.id} command ${payload} -> ${dev.command_topic}`);
+    } else {
+      logEvent(`light ${data.id} -> ${on ? "ON" : "OFF"} (no device config)`);
+      publishAllState("light");
+    }
+  } else if (path === "/api/lifx") {
+    const dev = devices.get(String(data.id || ""));
+    const action = String(data.action || "power");
+    state.last_touch = Math.floor(Date.now() / 1000);
+    state.version++;
+    if (dev && dev.type === "lifx") {
+      if (action === "power") {
+        const on = Boolean(data.on);
+        dev.on = on;
+        void lifxSetPower(dev, on, 400);
+      } else if (action === "brightness" || action === "temp" || action === "color") {
+        const bright = data.brightness_pct ?? dev.brightness_pct ?? 60;
+        const kelvin = data.kelvin ?? dev.kelvin ?? 2700;
+        const hue = data.hue ?? dev.hue ?? 0;
+        const sat = data.saturation_pct ?? dev.saturation_pct ?? 0;
+        dev.on = true; dev.brightness_pct = bright; dev.kelvin = kelvin;
+        void lifxSetColor(dev, hue, sat, bright, kelvin, 400);
+      }
+      logEvent(`lifx api ${dev.id} action=${action}`);
+    } else {
+      logEvent(`lifx api: unknown/non-lifx device ${data.id}`);
+    }
+  } else if (path === "/api/scene") {
+    const scene = (CONFIG.scenes || []).find((s) => s.id === String(data.id || ""));
+    if (scene?.command_topic) {
+      publish(scene.command_topic, "ON");
+      logEvent(`scene ${scene.id} fired -> ${scene.command_topic}`);
+    }
+    state.last_touch = Math.floor(Date.now() / 1000);
+  } else if (path === "/api/thermostat") {
+    const v = Number(data.value);
+    if (!Number.isNaN(v)) {
+      const clamped = Math.round(Math.max(12, Math.min(30, v)) * 2) / 2;
+      const dev = devices.get("thermostat");
+      if (dev) dev.value = clamped;
+      state.last_touch = Math.floor(Date.now() / 1000);
+      state.version++;
+      if (dev?.command_topic) publish(dev.command_topic, String(clamped));
+      logEvent(`thermostat -> ${clamped}`);
+    }
+  } else if (path === "/api/mode") {
+    if (["art", "dashboard", "off"].includes(data.mode)) {
+      state.manual_off = data.mode === "off";
+      setModeLocked(data.mode, "api");
+      publish("wallportal/mode", state.mode, true);
+      logEvent(`mode -> ${state.mode} (api)`);
+    }
+  } else if (path === "/api/idle") {
+    const secs = parseInt(String(data.seconds ?? ""), 10);
+    if (!Number.isNaN(secs)) {
+      state.idle_seconds = Math.max(5, Math.min(3600, secs));
+      state.version++;
+      publish("wallportal/idle_seconds", String(state.idle_seconds), true);
+      logEvent(`idle_seconds -> ${state.idle_seconds}`);
+    }
+  } else if (path === "/api/night") {
+    state.manual_off = Boolean(data.on);
+    if (state.manual_off) setModeLocked("off", "manual night/off");
+    publish("wallportal/mode", state.mode, true);
+    logEvent(`night override -> ${state.manual_off}`);
+  } else if (path === "/api/presence") {
+    applyPresence(Boolean(data.present), "simulator");
+  } else {
+    return new Response("not found", { status: 404 });
+  }
+  return jsonRes(publicState());
+}
+
+const server = Bun.serve({
+  port: PORT,
+  hostname: "0.0.0.0",
+  async fetch(req) {
+    try {
+      const url = new URL(req.url);
+      const p = url.pathname;
+
+      if (req.method === "POST" && p.startsWith("/api/")) return await handlePost(p, req);
+      if (req.method === "GET" && p === "/api/state") return jsonRes(publicState());
+
+      if (req.method === "GET" && p === "/api/artlist") {
+        const items: any[] = [];
+        try {
+          for (const f of readdirSync(ART_DIR).sort()) {
+            if (/\.(jpe?g|png|webp)$/i.test(f)) items.push({ url: `/art/${f}`, label: f });
+          }
+        } catch { /* no art dir */ }
+        items.push(...await immichItems());
+        const genCount = Number((CONFIG.art || {}).generated_count || 6);
+        for (let n = 1; n <= genCount; n++) items.push({ url: `/art/gen/${n}.svg`, label: `generated-${n}` });
+        return jsonRes(items);
+      }
+
+      if (req.method === "GET" && p.startsWith("/art/gen/")) {
+        let seed = parseInt((p.split("/").pop() || "").split(".")[0], 10);
+        if (Number.isNaN(seed)) seed = 1;
+        return new Response(genSvg(seed), { headers: { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" } });
+      }
+
+      if (req.method === "GET" && p.startsWith("/art/immich/")) {
+        const cfg = CONFIG.immich || {};
+        const key = process.env.IMMICH_API_KEY || "";
+        if (!cfg.enabled || !key) return new Response("immich proxy disabled", { status: 404 });
+        const assetId = path.basename(decodeURIComponent(p));
+        try {
+          const res = await fetch(`${cfg.base_url!.replace(/\/$/, "")}/api/assets/${assetId}/original`,
+            { headers: { "x-api-key": key } });
+          const buf = await res.arrayBuffer();
+          return new Response(buf, { headers: { "Content-Type": "image/jpeg" } });
+        } catch (e) {
+          return new Response(`immich proxy error: ${e}`, { status: 502 });
+        }
+      }
+
+      if (req.method === "GET" && p.startsWith("/art/")) {
+        const name = path.basename(decodeURIComponent(p));
+        const fp = path.join(ART_DIR, name);
+        if (existsSync(fp)) {
+          return new Response(Bun.file(fp), { headers: { "Cache-Control": "no-store" } });
+        }
+        return new Response("not found", { status: 404 });
+      }
+
+      if (req.method === "GET" && STATIC_FILES[p]) {
+        return new Response(Bun.file(STATIC_FILES[p]));
+      }
+      return new Response("not found", { status: 404 });
+    } catch (e) {
+      logEvent(`http error: ${e}`);
+      return new Response(JSON.stringify({ error: String(e) }), { status: 500, headers: { "Content-Type": "application/json" } });
+    }
+  },
+});
+
+logEvent(`wall portal started (Bun, no Home Assistant) on :${server.port}`);
+void mqtt.runLoop();
+void fetchWeather();
+void fetchNews();
+void lifxPollLoop();
+setTimeout(() => publishAllState("boot"), 500);

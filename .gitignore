@@ -2,6 +2,11 @@
 node_modules/
 __pycache__/
 *.pyc
+.tools/
+portal/wall-portal
+portal/wall-portal-jit
+portal/wall-portal-arm64
+*.aot
 
 # local config & secrets (examples are tracked)
 electron/config.json

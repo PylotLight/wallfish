@@ -9,7 +9,7 @@ NS=kiosk-test
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 kubectl create configmap kiosk-sim-app -n "$NS" \
-  --from-file=server.py=portal/server.py \
+  --from-file=server.ts=portal/server.ts \
   --from-file=index.html=portal/index.html \
   --from-file=app.js=portal/app.js \
   --from-file=style.css=portal/style.css \

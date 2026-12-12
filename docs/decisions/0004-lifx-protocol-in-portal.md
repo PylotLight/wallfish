@@ -7,6 +7,7 @@ also works from the cluster pod). The portal server runs as a Python
 container with no Bun runtime.
 
 **Decision:** Mirror the CLI's wire protocol in the portal's stdlib Python
+(superseded language-wise by ADR 0005 — now TypeScript/Bun, same protocol)
 client (unicast IP+serial, GetColor→LightState poll, SetLightPower/SetColor
 with ack_required). Device IPs/serials in `portal.json` are copied from the
 CLI's config (`~/.config/lifx-cli/config.json`); the portal re-discovers
