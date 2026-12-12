@@ -370,6 +370,23 @@ $("#setWxSave").addEventListener("click", () => postSettings({
     latitude: parseFloat($("#setWxLat").value), longitude: parseFloat($("#setWxLon").value),
   },
 }));
+const FEED_PACKS = {
+  tech: [
+    { label: "Hacker News", url: "https://news.ycombinator.com/rss" },
+    { label: "Wccftech", url: "https://wccftech.com/feed/" },
+  ],
+  world: [
+    { label: "BBC World", url: "https://feeds.bbci.co.uk/news/world/rss.xml" },
+    { label: "Guardian World", url: "https://www.theguardian.com/world/rss" },
+  ],
+};
+function applyFeedPack(name) {
+  const feeds = FEED_PACKS[name] || [];
+  $("#setNewsFeeds").value = feeds.map((f) => `${f.label} | ${f.url}`).join("\n");
+  postSettings({ news_feeds: feeds });
+}
+$("#setFeedsTech")?.addEventListener("click", () => applyFeedPack("tech"));
+$("#setFeedsWorld")?.addEventListener("click", () => applyFeedPack("world"));
 $("#setFeedsSave").addEventListener("click", () => {
   const feeds = $("#setNewsFeeds").value.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
     const [label, url] = l.split("|").map((x) => (x || "").trim());

@@ -20,7 +20,8 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
   by provider, configurable queries + Nature-pack preset, art-source filter incl. `online`
 - ✅ Glass clock + date overlay; presence chip
 - ✅ Weather overlay: current temp/condition + daily H/L (Open-Meteo, cached)
-- ✅ News headline ticker (RSS, interleaved feeds, cached) — **off by default**, tiny muted text when enabled in Settings
+- ✅ News headline ticker (RSS, interleaved feeds, cached) — **off by default**, tiny muted text when enabled in Settings.
+  Defaults are the **Tech pack (Hacker News + Wccftech)**; World pack (BBC + Guardian) is a one-tap preset in Settings → Feeds, feeds fully editable
 - 🔜 Immich art proxy (code exists, disabled — needs `IMMICH_API_KEY` + base URL)
 - 💭 Generative art (canvas/WebGL shaders) as an art source
 - 💭 Art-source management in Settings (folder sync, album picks)

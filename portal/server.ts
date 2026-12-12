@@ -781,7 +781,9 @@ setInterval(() => { void fetchWeather(); }, 900_000);
 function stripTags(s: string): string {
   return s.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/<[^>]*>/g, "")
     .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").trim();
+    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_m, dec) => String.fromCodePoint(parseInt(dec, 10))).trim();
 }
 function rssItems(xml: string, feedLabel: string): any[] {
   const blocks = xml.split(/<item[\s>]/).slice(1).map((b) => b.split("</item>")[0]);

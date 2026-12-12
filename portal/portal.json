@@ -11,8 +11,8 @@
   },
   "news": {
     "feeds": [
-      {"label": "BBC World", "url": "https://feeds.bbci.co.uk/news/world/rss.xml"},
-      {"label": "Guardian World", "url": "https://www.theguardian.com/world/rss"}
+      {"label": "Hacker News", "url": "https://news.ycombinator.com/rss"},
+      {"label": "Wccftech", "url": "https://wccftech.com/feed/"}
     ],
     "max_items": 14,
     "refresh_seconds": 1800
