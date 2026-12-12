@@ -51,6 +51,17 @@
           <span class="news-feed" id="newsFeed">NEWS</span>
           <span class="news-title" id="newsTitle">—</span>
         </div>
+        <!-- Swipe-up control sheet (over the art; does not change server mode) -->
+        <div id="controlSheet" class="glass sheet" hidden>
+          <div class="sheet-head"><span>Controls</span>
+            <span><button type="button" id="sheetAllOff">All off</button> <button type="button" id="sheetClose">Close</button></span>
+          </div>
+          <div id="sheetTiles" class="sheet-tiles"></div>
+          <div class="sheet-foot">
+            <button type="button" data-nav="controls">Full controls</button>
+            <button type="button" data-nav="settings">Settings</button>
+          </div>
+        </div>
       </div>
 
       <!-- DASHBOARD PAGES -->
@@ -128,6 +139,7 @@
                 <option value="local">Local files only</option>
                 <option value="generated">Generated only</option>
                 <option value="immich">Immich only</option>
+                <option value="online">Online only</option>
               </select>
             </div>
             <div class="set-row"><span>Overlay auto-hide after</span>
@@ -216,6 +228,21 @@
               <div class="set-inputs">
                 <button type="button" id="setUpdateCheck">Check now</button>
                 <span id="setUpdateStatus" class="muted">—</span>
+              </div>
+            </div>
+            <div class="set-block">
+              <span class="set-label">Online art sources (proxied + cached by the server)</span>
+              <label class="set-row"><span>Enable online sources</span><input type="checkbox" id="setArtOnline" checked></label>
+              <label class="set-row"><span>Picsum (random photos)</span><input type="checkbox" class="art-provider" data-provider="picsum" checked></label>
+              <label class="set-row"><span>Wikimedia Commons</span><input type="checkbox" class="art-provider" data-provider="wikimedia" checked></label>
+              <label class="set-row"><span>Wallhaven (wallpapers)</span><input type="checkbox" class="art-provider" data-provider="wallhaven" checked></label>
+              <label class="set-row"><span>Openverse (CC images)</span><input type="checkbox" class="art-provider" data-provider="openverse"></label>
+              <input class="txt-input" id="setArtQueryWiki" data-kbd placeholder="Wikimedia search (e.g. nature landscape)">
+              <input class="txt-input" id="setArtQueryWall" data-kbd placeholder="Wallhaven search (e.g. nature landscape)">
+              <input class="txt-input" id="setArtQueryOpenverse" data-kbd placeholder="Openverse search (e.g. nature mountains lake)">
+              <div class="set-inputs">
+                <button type="button" id="setArtOnlineSave">Apply online art</button>
+                <button type="button" id="setNaturePack">Nature pack preset</button>
               </div>
             </div>
             <p class="set-note">In the Electron build these same controls stay in the web UI;
@@ -336,6 +363,12 @@
       <div id="offMode" class="mode" hidden>
         <div class="off-clock" id="offClock">--:--</div>
         <div class="off-hint">panel asleep · tap anywhere to wake</div>
+      </div>
+      <!-- Swipe-down notifications sheet (over any mode) -->
+      <div id="notifSheet" class="glass sheet top" hidden>
+        <div class="sheet-head"><span>Notifications</span><button type="button" id="notifClose">Close</button></div>
+        <div id="notifSummary" class="muted" style="margin-bottom:10px">—</div>
+        <div id="notifList" class="notif-list"></div>
       </div>
       <!-- On-screen keyboard (inside the panel; data-kbd inputs open it) -->
       <div id="osk" class="glass" hidden>

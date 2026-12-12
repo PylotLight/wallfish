@@ -129,7 +129,7 @@ function resetOverlayTimer() {
 }
 function onTouch(source, ev) {
   try { window.kioskAPI?.touch?.(source); } catch (e) { /* browser-only */ }
-  const inOverlay = Boolean(ev?.target?.closest?.("#artOverlay"));
+  const inOverlay = Boolean(ev?.target?.closest?.("#artOverlay, #controlSheet, #notifSheet, #osk"));
   if (serverMode === "art") {
     if (inOverlay) {
       resetOverlayTimer();
@@ -151,7 +151,7 @@ function onTouch(source, ev) {
   renderView();
   post("/api/touch", { source, intent: "controls" });
 }
-stage.addEventListener("pointerdown", (e) => onTouch("pointer", e));
+// Tap is handled on pointerup (see gesture section) so swipes aren't misread as taps.
 
 // Quick light toggles inside the art overlay (real LIFX devices, icon + state).
 let quickSig = "";
@@ -199,6 +199,7 @@ async function setPresence(on) {
 
 // --- dynamic tiles from the portal device registry
 function tileStateText(d) {
+  if (d.type === "climate") return "";
   if (d.type === "lifx") {
     return d.available ? `${d.on ? "on" : "off"} · ${d.brightness_pct ?? "--"}% · ${d.kelvin ?? "--"}K` : "unreachable";
   }
@@ -396,6 +397,27 @@ const saveVoice = () => postSettings({ voice: {
 for (const sel of ["#setWhisperUrl", "#setTtsUrl", "#setTtsVoice", "#setOllamaUrl", "#setOllamaModel", "#setWakeWord"]) {
   $(sel)?.addEventListener("change", saveVoice);
 }
+const saveArtOnline = () => postSettings({ art_online: {
+  enabled: $("#setArtOnline").checked,
+  providers: [...document.querySelectorAll(".art-provider:checked")].map((e) => e.dataset.provider),
+  queries: {
+    wikimedia: $("#setArtQueryWiki").value.trim(),
+    wallhaven: $("#setArtQueryWall").value.trim(),
+    openverse: $("#setArtQueryOpenverse").value.trim(),
+  },
+} });
+for (const sel of ["#setArtOnline", "#setArtQueryWiki", "#setArtQueryWall", "#setArtQueryOpenverse"]) {
+  $(sel)?.addEventListener("change", saveArtOnline);
+}
+document.querySelectorAll(".art-provider").forEach((el) => el.addEventListener("change", saveArtOnline));
+$("#setNaturePack")?.addEventListener("click", () => {
+  $("#setArtQueryWiki").value = "nature landscape";
+  $("#setArtQueryWall").value = "nature landscape";
+  $("#setArtQueryOpenverse").value = "nature mountains lake";
+  $("#setArtSource").value = "online";
+  saveArtOnline();
+  postSettings({ art_source: "online" });
+});
 const saveTv = () => postSettings({ tv: {
   enabled: $("#setTvEnabled").checked, ip: $("#setTvIp").value.trim(),
   mac: $("#setTvMac").value.trim(), port: parseInt($("#setTvPort").value, 10) || 8001,
@@ -578,6 +600,15 @@ function applyServerSettings(s) {
     setVal("#setOllamaModel", st.voice.ollama_model);
     setVal("#setWakeWord", st.voice.wake_word);
   }
+  if (st.art_online) {
+    setChk("#setArtOnline", st.art_online.enabled);
+    document.querySelectorAll(".art-provider").forEach((el) => {
+      if (focused !== el) el.checked = Boolean(st.art_online.providers?.includes(el.dataset.provider));
+    });
+    setVal("#setArtQueryWiki", st.art_online.queries?.wikimedia);
+    setVal("#setArtQueryWall", st.art_online.queries?.wallhaven);
+    setVal("#setArtQueryOpenverse", st.art_online.queries?.openverse);
+  }
   if (st.tv) {
     setChk("#setTvEnabled", st.tv.enabled);
     setVal("#setTvIp", st.tv.ip); setVal("#setTvMac", st.tv.mac); setVal("#setTvPort", st.tv.port);
@@ -644,6 +675,8 @@ async function poll() {
   updateQuickLights(serverState);
   applyServerSettings(serverState);
   renderApps(serverState);
+  if (!$("#controlSheet")?.hidden) renderControlSheet(serverState);
+  if (!$("#notifSheet")?.hidden) renderNotifications(serverState);
   if (route() === "app-chat" && Date.now() - lastChatLoad > 8000) loadChat();
   if (serverState.news?.length && $("#newsTitle").textContent === "—") rotateNews();
   if (route() === "status") renderStatus(serverState);
@@ -975,6 +1008,131 @@ async function toggleVoice() {
 }
 $("#voiceBtn")?.addEventListener("click", () => { void toggleVoice(); });
 document.querySelectorAll("[data-voice-cmd]").forEach((b) => b.addEventListener("click", () => { void runVoiceText(b.dataset.voiceCmd); }));
+
+// --- Gesture sheets: swipe up = controls panel (over art), swipe down = notifications
+let sheetSig = "";
+function renderControlSheet(s) {
+  const wrap = $("#sheetTiles");
+  if (!wrap || !s?.devices) return;
+  const sig = s.devices.map((d) => `${d.id}:${d.type}`).join(",");
+  if (sig !== sheetSig) {
+    sheetSig = sig;
+    wrap.innerHTML = "";
+    for (const d of s.devices) {
+      const row = document.createElement("div");
+      row.className = "sheet-row";
+      row.dataset.sheet = d.id;
+      let controls = "";
+      if (d.type === "lifx") {
+        controls = `<span class="sheet-controls">
+          <input type="range" min="5" max="100" step="1" value="${d.brightness_pct ?? 60}" data-sheet-bright aria-label="${d.name} brightness">
+          <button type="button" class="temp-chip" data-sheet-temp="2200">2200K</button>
+          <button type="button" class="temp-chip" data-sheet-temp="2700">2700K</button>
+          <button type="button" class="temp-chip" data-sheet-temp="4000">4000K</button></span>`;
+      } else if (d.type === "climate") {
+        controls = `<span class="sheet-controls">
+          <button type="button" data-sheet-step="-0.5">−</button><b class="sheet-val"></b><button type="button" data-sheet-step="0.5">+</button></span>`;
+      }
+      row.innerHTML = `<button type="button" class="sheet-main">${iconSvg(d.icon)}<span class="sheet-name">${d.name}</span><span class="sheet-state"></span></button>${controls}`;
+      wrap.appendChild(row);
+    }
+  }
+  for (const d of s.devices) {
+    const row = wrap.querySelector(`[data-sheet="${d.id}"]`);
+    if (!row) continue;
+    row.classList.toggle("on", d.type !== "climate" && Boolean(d.on));
+    const st = row.querySelector(".sheet-state");
+    if (st) st.textContent = tileStateText(d);
+    const range = row.querySelector("[data-sheet-bright]");
+    if (range && d.brightness_pct != null && document.activeElement !== range) range.value = d.brightness_pct;
+    const val = row.querySelector(".sheet-val");
+    if (val) val.textContent = `${(d.value ?? 21).toFixed(1)}${d.unit || ""}`;
+  }
+}
+function renderNotifications(s) {
+  const list = $("#notifList"), summary = $("#notifSummary");
+  if (!list || !s) return;
+  const onCount = (s.devices || []).filter((d) => d.on && d.type === "lifx").length;
+  if (summary) {
+    summary.textContent = `Mode ${s.mode} · presence ${s.presence ? "detected" : "none"} · MQTT ${s.mqtt_connected ? "connected" : "reconnecting"} · ${onCount} light(s) on` +
+      ((s.settings?.tv?.enabled && s.tv_on === true) ? " · TV on (dimmed)" : "");
+  }
+  const items = [];
+  if (s.update?.available) items.push({ t: "Update", x: `v${s.update.latest?.version} available — see Settings` });
+  for (const e of (s.events || []).slice(0, 20)) {
+    const m = String(e).match(/^(\S+)\s+(.*)$/);
+    items.push({ t: m ? m[1] : "", x: m ? m[2] : String(e) });
+  }
+  list.innerHTML = items.map((i) =>
+    `<div class="notif-item"><span class="notif-time">${escapeHtml(i.t)}</span><span>${escapeHtml(i.x)}</span></div>`).join("")
+    || `<div class="muted">Nothing yet.</div>`;
+}
+function openControlSheet() {
+  if (serverState) renderControlSheet(serverState);
+  const sh = $("#controlSheet"); if (sh) sh.hidden = false;
+}
+function closeControlSheet() { const sh = $("#controlSheet"); if (sh) sh.hidden = true; }
+function openNotifications() {
+  if (serverState) renderNotifications(serverState);
+  const sh = $("#notifSheet"); if (sh) sh.hidden = false;
+}
+function closeNotifications() { const sh = $("#notifSheet"); if (sh) sh.hidden = true; }
+$("#sheetClose")?.addEventListener("click", closeControlSheet);
+$("#notifClose")?.addEventListener("click", closeNotifications);
+$("#sheetAllOff")?.addEventListener("click", async () => {
+  await post("/api/voice/chat", { text: "all lights off" });
+  poll();
+});
+$("#sheetTiles")?.addEventListener("click", async (e) => {
+  const rowEl = e.target.closest("[data-sheet]");
+  if (!rowEl) return;
+  const dev = (serverState?.devices || []).find((d) => d.id === rowEl.dataset.sheet);
+  if (!dev) return;
+  const tempBtn = e.target.closest("[data-sheet-temp]");
+  const stepBtn = e.target.closest("[data-sheet-step]");
+  if (tempBtn) { await post("/api/lifx", { id: dev.id, action: "temp", kelvin: parseInt(tempBtn.dataset.sheetTemp, 10) }); poll(); return; }
+  if (stepBtn) { await post("/api/thermostat", { value: (dev.value ?? 21) + parseFloat(stepBtn.dataset.sheetStep) }); poll(); return; }
+  if (e.target.closest(".sheet-main") && dev.type !== "climate") {
+    await post("/api/light", { id: dev.id, on: !(dev.on === true) });
+    poll();
+  }
+});
+$("#sheetTiles")?.addEventListener("change", async (e) => {
+  const range = e.target.closest("[data-sheet-bright]");
+  if (!range) return;
+  const rowEl = range.closest("[data-sheet]");
+  await post("/api/lifx", { id: rowEl.dataset.sheet, action: "brightness", brightness_pct: parseInt(range.value, 10) });
+  poll();
+});
+// Swipe tracking on the stage (art mode has touch-action:none so gestures reach us reliably).
+let gesture = null;
+stage.addEventListener("pointerdown", (e) => { gesture = { x: e.clientX, y: e.clientY, id: e.pointerId }; });
+stage.addEventListener("pointerup", (e) => {
+  if (!gesture || e.pointerId !== gesture.id) { if (!gesture) onTouch("pointer", e); return; }
+  const dy = e.clientY - gesture.y, dx = e.clientX - gesture.x;
+  gesture = null;
+  const isSwipe = Math.abs(dy) >= 60 && Math.abs(dy) > Math.abs(dx) * 1.4;
+  if (!isSwipe) { onTouch("pointer", e); return; }
+  // Swipes are active in art mode, when a sheet is open, or from the dashboard top bar.
+  const sheetOpen = !$("#controlSheet")?.hidden || !$("#notifSheet")?.hidden;
+  const fromDashTop = Boolean(e.target.closest?.(".dash-top"));
+  if (serverMode === "art" || sheetOpen || fromDashTop) {
+    if (dy < 0) { // swipe up
+      if (!$("#notifSheet")?.hidden) closeNotifications();
+      else if (serverMode === "art") openControlSheet();
+      else if (serverMode === "dashboard") post("/api/mode", { mode: "art" });
+    } else { // swipe down
+      if (!$("#controlSheet")?.hidden) closeControlSheet();
+      else if (serverMode !== "off") openNotifications();
+    }
+    return;
+  }
+  onTouch("pointer", e);
+});
+stage.addEventListener("pointercancel", () => { gesture = null; });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { closeControlSheet(); closeNotifications(); hideOverlay(); }
+});
 
 // --- On-screen keyboard (shared by notes, maps, AI, chat, settings text fields)
 let oskTarget = null, oskShift = false, oskNum = false;

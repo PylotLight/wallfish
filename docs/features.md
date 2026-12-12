@@ -7,14 +7,17 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
 
 - ✅ Server-authoritative modes: off / art / dashboard (ADR 0003)
 - ✅ Art tap model: first tap shows overlay (quick lights + dock), second tap → controls; overlay auto-hides
+- ✅ **Gestures:** swipe up on art opens the glass control sheet (live tiles over the art, All Off — server mode unchanged); swipe down opens Notifications (events + status summary + update notice); swipe up in dashboard returns to art. Taps fire on pointerup so swipes aren't misread.
 - ✅ Touch → controls; idle → art; leave → off; night override
 - ✅ Glass dock navigation: Art / Controls / Status / Settings (hash routes)
 - ✅ Panel-only mode in Electron or with `?kiosk=1` (harness chrome hidden)
 
 ## Art & overlays
 
-- ✅ Art slideshow: local files + picsum samples (cluster) / generated SVGs,
-  8s crossfade, optional passe-partout mat
+- ✅ Art slideshow: local files + generated SVGs, crossfade, optional passe-partout mat
+- ✅ Online art sources (Settings → Online art): Picsum seeds, Wikimedia Commons,
+  Wallhaven and Openverse searches — proxied + disk-cached server-side, interleaved
+  by provider, configurable queries + Nature-pack preset, art-source filter incl. `online`
 - ✅ Glass clock + date overlay; presence chip
 - ✅ Weather overlay: current temp/condition + daily H/L (Open-Meteo, cached)
 - ✅ News headline ticker (RSS, interleaved feeds, cached) — **off by default**, tiny muted text when enabled in Settings

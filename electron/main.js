@@ -188,8 +188,28 @@ function createWindow() {
         fs.writeFileSync(artPath, img.toPNG());
         console.log(`[shot] wrote ${artPath}`);
         const tapStage = () => win.webContents.executeJavaScript(
-          "document.querySelector('#stage')?.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))"
+          "(()=>{const el=document.querySelector('#stage');const o={pointerId:7,bubbles:true,clientX:640,clientY:400};el.dispatchEvent(new PointerEvent('pointerdown',o));el.dispatchEvent(new PointerEvent('pointerup',o));})()"
         );
+        const swipeStage = (x1, y1, x2, y2) => win.webContents.executeJavaScript(
+          `(()=>{const el=document.querySelector('#stage');el.dispatchEvent(new PointerEvent('pointerdown',{pointerId:9,bubbles:true,clientX:${x1},clientY:${y1}}));el.dispatchEvent(new PointerEvent('pointerup',{pointerId:9,bubbles:true,clientX:${x2},clientY:${y2}}));})()`
+        );
+        // Gesture tour: swipe up = control sheet, swipe down = close, swipe down again = notifications, swipe up = close.
+        await swipeStage(640, 620, 640, 260);
+        await new Promise((r) => setTimeout(r, 1200));
+        const imgSheet = await win.webContents.capturePage();
+        const sheetPath = `${SHOT_PREFIX}-sheet.png`;
+        fs.writeFileSync(sheetPath, imgSheet.toPNG());
+        console.log(`[shot] wrote ${sheetPath}`);
+        await swipeStage(640, 300, 640, 620);
+        await new Promise((r) => setTimeout(r, 700));
+        await swipeStage(640, 300, 640, 620);
+        await new Promise((r) => setTimeout(r, 1200));
+        const imgNotif = await win.webContents.capturePage();
+        const notifPath = `${SHOT_PREFIX}-notif.png`;
+        fs.writeFileSync(notifPath, imgNotif.toPNG());
+        console.log(`[shot] wrote ${notifPath}`);
+        await swipeStage(640, 620, 640, 300);
+        await new Promise((r) => setTimeout(r, 700));
         await tapStage(); // first tap: art overlay (quick lights)
         await new Promise((r) => setTimeout(r, 1200));
         const imgOv = await win.webContents.capturePage();

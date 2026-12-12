@@ -109,6 +109,7 @@ interface Settings {
   chat: { telegram_bot_token: string; telegram_chat_id: string; discord_webhook_url: string; discord_bot_token: string; discord_channel_id: string };
   tv: { enabled: boolean; ip: string; mac: string; port: number };
   update: { manifest_url: string };
+  art_online: { enabled: boolean; providers: string[]; queries: { wikimedia: string; wallhaven: string; openverse: string } };
 }
 interface PersistedSettings { idle_seconds?: number; art_interval_seconds?: number; settings?: Partial<Settings> }
 let persistedSettings: PersistedSettings = {};
@@ -135,6 +136,10 @@ const settings: Settings = {
   chat: { telegram_bot_token: "", telegram_chat_id: "", discord_webhook_url: "", discord_bot_token: "", discord_channel_id: "" },
   tv: { enabled: false, ip: "", mac: "", port: 8001 },
   update: { manifest_url: "" },
+  art_online: {
+    enabled: true, providers: ["picsum", "wikimedia", "wallhaven"],
+    queries: { wikimedia: "nature landscape", wallhaven: "nature landscape", openverse: "nature mountains lake" },
+  },
 };
 function mergeSettings(p: any): void {
   if (!p || typeof p !== "object") return;
@@ -147,7 +152,19 @@ function mergeSettings(p: any): void {
   if (p.study_count !== undefined) settings.study_count = clamp(p.study_count, 1, 10, settings.study_count);
   for (const k of ["news_enabled", "weather_enabled", "clock_24h"] as const)
     if (typeof p[k] === "boolean") (settings as any)[k] = p[k];
-  if (["all", "local", "generated", "immich"].includes(p.art_source)) settings.art_source = p.art_source;
+  if (["all", "local", "generated", "immich", "online"].includes(p.art_source)) settings.art_source = p.art_source;
+  if (p.art_online && typeof p.art_online === "object") {
+    if (typeof p.art_online.enabled === "boolean") settings.art_online.enabled = p.art_online.enabled;
+    if (Array.isArray(p.art_online.providers)) {
+      settings.art_online.providers = p.art_online.providers.filter((x: any) =>
+        ["picsum", "wikimedia", "wallhaven", "openverse"].includes(String(x)));
+    }
+    if (p.art_online.queries && typeof p.art_online.queries === "object") {
+      for (const k of ["wikimedia", "wallhaven", "openverse"] as const) {
+        if (typeof p.art_online.queries[k] === "string") settings.art_online.queries[k] = p.art_online.queries[k].trim().slice(0, 120);
+      }
+    }
+  }
   if (["comfortable", "compact"].includes(p.ui_density)) settings.ui_density = p.ui_density;
   if (["green", "amber", "blue", "pink"].includes(p.accent)) settings.accent = p.accent;
   if (Array.isArray(p.news_feeds)) settings.news_feeds = p.news_feeds
@@ -844,6 +861,76 @@ function genSvg(seed: number): string {
     `<text x="48" y="1032" font-family="sans-serif" font-size="30" fill="#ffffff" opacity="0.75">generated art #${seed} · portal sample</text></svg>`;
 }
 
+// ------------------------------------------------------------- online art sources
+let onlineCache: { at: number; items: any[] } = { at: 0, items: [] };
+const proxyUrl = (src: string) => `/art/proxy?u=${encodeURIComponent(src)}`;
+async function fetchJson(url: string, headers: Record<string, string> = {}): Promise<any> {
+  const res = await fetch(url, { headers: { "User-Agent": "wallportal/1.0", ...headers }, signal: AbortSignal.timeout(12000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url.slice(0, 80)}`);
+  return res.json();
+}
+async function onlineArtItems(): Promise<any[]> {
+  const cfg = settings.art_online;
+  if (!cfg.enabled || !cfg.providers.length) return [];
+  const now = Date.now();
+  if (onlineCache.items.length && now - onlineCache.at < 3600_000) return onlineCache.items;
+  const jobs: Promise<any[]>[] = [];
+  if (cfg.providers.includes("picsum")) {
+    jobs.push(Promise.resolve(Array.from({ length: 12 }, (_, i) => ({
+      url: proxyUrl(`https://picsum.photos/seed/wallportal-nature-${i + 1}/1920/1080`), label: `picsum #${i + 1}`,
+    }))));
+  }
+  if (cfg.providers.includes("wikimedia")) {
+    const q = encodeURIComponent(`${cfg.queries.wikimedia} filetype:bitmap`);
+    jobs.push(fetchJson(`https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrsearch=${q}` +
+      `&gsrnamespace=6&gsrlimit=20&prop=imageinfo&iiprop=url|size&iiurlwidth=1920`)
+      .then((j: any) => Object.values<any>(j?.query?.pages || {})
+        .filter((pg) => (pg.imageinfo?.[0]?.thumburl) && (pg.imageinfo[0].width || 0) >= 1600)
+        .map((pg: any) => ({ url: proxyUrl(pg.imageinfo[0].thumburl), label: `wikimedia: ${String(pg.title || "").replace(/^File:/, "").slice(0, 60)}` }))));
+  }
+  if (cfg.providers.includes("wallhaven")) {
+    const q = encodeURIComponent(cfg.queries.wallhaven);
+    const seed = new Date().toISOString().slice(0, 10);
+    jobs.push(fetchJson(`https://wallhaven.cc/api/v1/search?q=${q}&categories=100&purity=100&atleast=1920x1080&sorting=random&seed=${seed}&page=1`)
+      .then((j: any) => (j.data || []).map((w: any) => ({ url: proxyUrl(w.path), label: `wallhaven: ${w.id || ""}` }))));
+  }
+  if (cfg.providers.includes("openverse")) {
+    const q = encodeURIComponent(cfg.queries.openverse);
+    jobs.push(fetchJson(`https://api.openverse.org/v1/images/?q=${q}&page_size=20&fields=id,title,url,width,height`)
+      .then((j: any) => (j.results || []).filter((r: any) => r.url && (r.width || 0) >= 1600)
+        .map((r: any) => ({ url: proxyUrl(r.url), label: `openverse: ${String(r.title || "untitled").slice(0, 60)}` }))));
+  }
+  const settled = await Promise.allSettled(jobs);
+  const items: any[] = [];
+  const names = ["picsum", "wikimedia", "wallhaven", "openverse"];
+  settled.forEach((r, i) => {
+    if (r.status === "fulfilled") items.push(...r.value);
+    else logEvent(`online art (${names[i] || "provider"}) failed: ${r.reason}`);
+  });
+  // Interleave providers so the slideshow mixes sources instead of block>ing by provider.
+  const interleaved: any[] = [];
+  const buckets = new Map<string, any[]>();
+  for (const it of items) {
+    const key = String(it.label).split(":")[0];
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key)!.push(it);
+  }
+  let progressed = true;
+  while (interleaved.length < items.length && progressed) {
+    progressed = false;
+    for (const b of buckets.values()) { const n = b.shift(); if (n) { interleaved.push(n); progressed = true; } }
+  }
+  onlineCache = { at: now, items: interleaved };
+  logEvent(`online art: ${interleaved.length} items cached`);
+  return interleaved;
+}
+function isPrivateHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "localhost" || h.endsWith(".local") ||
+    /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^169\.254\./.test(h) || h === "::1";
+}
+
 function publicState(): any {
   const s: any = {
     ...state,
@@ -1262,11 +1349,43 @@ const server = Bun.serve({
           } catch { /* no art dir */ }
         }
         if (source === "all" || source === "immich") items.push(...await immichItems());
+        if (source === "all" || source === "online") {
+          try { items.push(...await onlineArtItems()); } catch (e) { logEvent(`online art failed: ${e}`); }
+        }
         if (source === "all" || source === "generated") {
           const genCount = Number((CONFIG.art || {}).generated_count || 6);
           for (let n = 1; n <= genCount; n++) items.push({ url: `/art/gen/${n}.svg`, label: `generated-${n}` });
         }
         return jsonRes(items);
+      }
+
+      if (req.method === "GET" && p === "/art/proxy") {
+        const target = url.searchParams.get("u") || "";
+        let parsed: URL | null = null;
+        try { parsed = new URL(target); } catch { /* invalid below */ }
+        if (!parsed || parsed.protocol !== "https:" || isPrivateHost(parsed.hostname)) {
+          return new Response("blocked or invalid art URL", { status: 400 });
+        }
+        const hash = createHash("sha256").update(target).digest("hex");
+        const cacheDir = path.join(ART_DIR, ".online-cache");
+        const cacheFile = path.join(cacheDir, hash + ".jpg");
+        try {
+          if (existsSync(cacheFile)) return new Response(Bun.file(cacheFile), { headers: { "Cache-Control": "public, max-age=86400" } });
+          const res = await fetch(target, { headers: { "User-Agent": "wallportal/1.0" }, signal: AbortSignal.timeout(20000), redirect: "follow" });
+          if (!res.ok) return new Response(`upstream ${res.status}`, { status: 502 });
+          const ctype = res.headers.get("content-type") || "";
+          if (!ctype.startsWith("image/")) return new Response("not an image", { status: 502 });
+          const buf = Buffer.from(await res.arrayBuffer());
+          if (buf.length > 15_000_000) return new Response(buf, { headers: { "Content-Type": ctype } });
+          try {
+            const { mkdirSync } = await import("node:fs");
+            mkdirSync(cacheDir, { recursive: true });
+            writeFileSync(cacheFile, buf);
+          } catch { /* cache is best-effort */ }
+          return new Response(buf, { headers: { "Content-Type": ctype, "Cache-Control": "public, max-age=86400" } });
+        } catch (e) {
+          return new Response(`proxy fetch failed: ${e}`, { status: 502 });
+        }
       }
 
       if (req.method === "GET" && p.startsWith("/art/gen/")) {

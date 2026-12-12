@@ -185,4 +185,24 @@ body.dimmed .mode { filter: brightness(.45); }
 .voice-btn.recording { background: color-mix(in srgb, var(--accent, #7ee2a8) 38%, transparent); border-color: var(--accent, #7ee2a8); box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent, #7ee2a8) 18%, transparent); }
 #voiceBtnLabel { font-size: clamp(15px, 2cqw, 24px); font-weight: 650; }
 #voiceText, #voiceReplyText { margin: 6px 0 2px; font-size: clamp(14px, 1.8cqw, 23px); line-height: 1.45; }
+/* ---------- gesture sheets (swipe up = controls, swipe down = notifications) ---------- */
+#artMode { touch-action: none; }
+.sheet { position: absolute; left: 14px; right: 14px; z-index: 25; padding: 16px 18px; animation: sheetIn .22s ease; }
+#controlSheet { bottom: 64px; top: 15%; overflow-y: auto; }
+#notifSheet { top: 12px; max-height: 62%; overflow-y: auto; }
+@keyframes sheetIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+.sheet-head { display: flex; justify-content: space-between; align-items: center; font-size: clamp(17px, 2.2cqw, 28px); font-weight: 700; margin-bottom: 12px; }
+.sheet-tiles { display: flex; flex-direction: column; gap: 10px; }
+.sheet-row { display: flex; align-items: center; gap: 12px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.18); border-radius: 18px; padding: 10px 14px; min-width: 0; }
+.sheet-row.on { border-color: color-mix(in srgb, var(--accent, #7ee2a8) 55%, transparent); }
+.sheet-main { flex: 1; display: flex; align-items: center; gap: 10px; background: none; border: none; color: #fff; cursor: pointer; font: inherit; text-align: left; appearance: none; min-width: 0; }
+.sheet-main svg { width: 26px; height: 26px; flex: none; }
+.sheet-name { font-weight: 650; }
+.sheet-state { margin-left: auto; opacity: .8; font-size: .85em; white-space: nowrap; }
+.sheet-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.sheet-controls input[type="range"] { width: 110px; accent-color: var(--accent, #7ee2a8); }
+.sheet-foot { display: flex; gap: 10px; margin-top: 14px; }
+.notif-list { display: flex; flex-direction: column; gap: 6px; font-size: clamp(12px, 1.5cqw, 19px); }
+.notif-item { display: flex; gap: 12px; background: rgba(255,255,255,.07); border-radius: 12px; padding: 8px 12px; }
+.notif-time { font-family: ui-monospace, monospace; opacity: .65; flex: none; }
 @media (max-width: 760px) { .tiles { grid-template-columns: repeat(2, 1fr); } .status-grid { grid-template-columns: 1fr; } .apps-grid { grid-template-columns: repeat(2, 1fr); } .mode { min-height: 300px; } .art-top-right { display: none; } }
