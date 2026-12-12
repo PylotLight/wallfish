@@ -28,6 +28,9 @@ to also run *embedded on the panel* itself (`WALL_EMBEDDED_SERVER=1` in the
 Electron shell) — same code, different topology. Decide per deployment:
 central = many panels, one brain, mains-powered server always on;
 embedded = standalone panel, works with only the LAN broker reachable.
+**Default: central** (ADR 0006) — one always-on portal server on the
+NAS/cluster, thin Electron clients on panels; embedded is the fallback
+for standalone panels / offline resilience.
 
 ## Tech stack
 
