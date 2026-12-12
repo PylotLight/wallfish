@@ -58,6 +58,14 @@ function runCmd(cmd, label) {
   });
 }
 
+function portalLoadUrl() {
+  try {
+    const u = new URL(CFG.portalUrl);
+    if (CFG.kiosk || SHOT_PREFIX) u.searchParams.set("kiosk", "1");
+    return u.toString();
+  } catch { return CFG.portalUrl; }
+}
+
 function portalOrigin() {
   try { return new URL(CFG.portalUrl).origin; } catch { return null; }
 }
@@ -151,9 +159,22 @@ function createWindow() {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("context-menu", (event) => event.preventDefault());
+
+  // Kiosk re-assertion: some Wayland compositors drop fullscreen/kiosk when the
+  // window maps; re-apply on load and whenever fullscreen is left (non-shot).
+  let lastAssert = 0;
+  const assertKiosk = () => {
+    if (!CFG.kiosk || shot || !win || win.isDestroyed()) return;
+    const now = Date.now();
+    if (now - lastAssert < 2000) return;
+    lastAssert = now;
+    try { win.setKiosk(true); win.setFullScreen(true); } catch (e) { console.log(`[kiosk] assert failed: ${e.message}`); }
+  };
+  win.webContents.on("did-finish-load", assertKiosk);
+  win.on("leave-full-screen", () => setTimeout(assertKiosk, 600));
   win.webContents.on("did-fail-load", (_e, code, desc) => {
     console.log(`[load] failed (${code} ${desc}); retrying in 5s -> ${CFG.portalUrl}`);
-    setTimeout(() => { if (win && !win.isDestroyed()) win.loadURL(CFG.portalUrl).catch(() => {}); }, 5000);
+    setTimeout(() => { if (win && !win.isDestroyed()) win.loadURL(portalLoadUrl()).catch(() => {}); }, 5000);
   });
 
   if (shot) {
@@ -174,6 +195,17 @@ function createWindow() {
         const dashPath = `${SHOT_PREFIX}-dash.png`;
         fs.writeFileSync(dashPath, img2.toPNG());
         console.log(`[shot] wrote ${dashPath}`);
+        // Exercise dock navigation explicitly (status + settings pages).
+        for (const page of ["status", "settings"]) {
+          await win.webContents.executeJavaScript(
+            `document.querySelector('#dashMode [data-nav="${page}"]')?.click()`
+          );
+          await new Promise((r) => setTimeout(r, 1500));
+          const imgP = await win.webContents.capturePage();
+          const pagePath = `${SHOT_PREFIX}-${page}.png`;
+          fs.writeFileSync(pagePath, imgP.toPNG());
+          console.log(`[shot] wrote ${pagePath}`);
+        }
       } catch (e) {
         console.error("[shot] failed:", e);
       }
@@ -181,7 +213,7 @@ function createWindow() {
     });
   }
 
-  win.loadURL(CFG.portalUrl).catch((e) => console.log(`[load] initial load failed: ${e.message}`));
+  win.loadURL(portalLoadUrl()).catch((e) => console.log(`[load] initial load failed: ${e.message}`));
   return win;
 }
 
@@ -210,7 +242,7 @@ if (!gotLock) {
 
     powerMonitor.on("resume", () => {
       console.log("[power] system resumed; reloading portal");
-      if (win && !win.isDestroyed()) win.loadURL(CFG.portalUrl).catch(() => {});
+      if (win && !win.isDestroyed()) win.loadURL(portalLoadUrl()).catch(() => {});
     });
 
     ipcMain.on("wall-touch", (_e, source) => {

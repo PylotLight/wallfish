@@ -6,7 +6,7 @@
     "label": "Melbourne (test)"
   },
   "art": {
-    "interval_seconds": 8,
+    "interval_seconds": 15,
     "generated_count": 6
   },
   "news": {

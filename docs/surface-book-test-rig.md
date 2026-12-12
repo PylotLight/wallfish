@@ -202,6 +202,55 @@ Surface ≠ ARM Radxa GPU, but Electron/Cage/touch behaviour transfers).
   delete `/etc/yum.repos.d/linux-surface.repo`, then
   `sudo dnf install kernel-core kernel-modules` if the stock kernel was erased.
 
+## Field log — first device install (2026-12-12)
+
+Status at time of writing: Fedora is installed and boots on a surface
+kernel **7.2.2**; the working system "needs massive upgrades". Findings:
+
+- **Kernel 7.3.4 update fails to boot with an initramfs error.** This is
+  *not* the documented 7.3.6 nouveau freeze (#2434) nor the 7.0.x IPTS
+  touch regression (#2150) — different symptom (initramfs generation/boot
+  failure on the update path). Until diagnosed: keep booting 7.2.2, run
+  the massive upgrade with the surface kernel held
+  (`sudo dnf versionlock add kernel-surface*` or
+  `exclude=kernel-surface*` in `/etc/dnf/dnf.conf`), and diagnose with:
+  ```bash
+  df -h /boot && ls -lh /boot/initramfs-*surface*
+  lsinitrd /boot/initramfs-<7.3.4-surface>.img | head
+  sudo dracut -f --kver <7.3.4-surface> -v 2>&1 | tail -30   # regenerate verbosely
+  journalctl -b -1 -p err --no-pager | tail -50
+  mokutil --sb-state   # if Secure Boot is on, a bad/unsigned initramfs path looks like this too
+  ```
+  Likely classes: /boot space, partial kernel package set (core without
+  matching modules-extra), or a dracut failure during the big update.
+- **Touchscreen currently not working** on the booting kernel. Checklist:
+  `systemctl status iptsd` (install/enable from the surface repo if absent),
+  `lsmod | grep ipts`, `grep -i ipt /proc/bus/input/devices`,
+  `journalctl -b | grep -i iptsd`. If the `ipts` module itself is missing,
+  you're on a non-surface kernel — check `uname -r`. This also explains
+  the "dock buttons do nothing" report from the device: with touch dead,
+  nothing tapped registered; trackpad/mouse clicks did work (tiles toggled).
+- **UI bugs found from the device screenshot — fixed in repo:**
+  black focus box on tile buttons (default button appearance → now
+  `appearance:none` + accent focus ring); panel rendered as a small boxed
+  stage instead of filling the screen (panel-only CSS now forces
+  full-viewport, `?kiosk=1`/Electron/fullscreen detection, Electron
+  re-asserts kiosk+fullscreen on load and on leave); dock buttons now have
+  explicit click handlers instead of relying on hashchange alone; Settings
+  idle select could show 5s while the server was at 20s (sync bug +
+  missing `selected`); art-interval default mismatch (8s server vs 15s UI,
+  now 15s everywhere); settings now persist server-side (idle/art interval,
+  `PORTAL_STATE_FILE`) and weather/news/mat toggles client-side.
+  The shot-test harness now captures status/settings pages too.
+  Note the device pulls the UI from the cluster portal, so these fixes
+  reach it on the next cluster deploy + Electron reload — no reinstall.
+- **Fedora vs Omarchy: decision pending.** Staying on Fedora while the
+  7.2.2 baseline boots is the current course; switching to Omarchy does
+  not by itself fix kernel issues (it needs the same linux-surface kernel
+  for touch, with the same pinning discipline). Revisit only if Fedora
+  kernel updates stay broken after the initramfs diagnosis, or if the
+  Hyprland workflow is preferred for daily use.
+
 ## References
 
 - linux-surface wiki: Installation & Setup, Surface Book page, Supported Devices/Features matrix

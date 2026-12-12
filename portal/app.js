@@ -36,9 +36,30 @@ function iconSvg(name) {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 }
 
-// Panel-only mode: inside Electron (preload bridge) or ?kiosk=1 — hide test harness chrome.
-if (window.kioskAPI || new URLSearchParams(location.search).has("kiosk")) {
-  document.body.classList.add("panel-only");
+// Panel-only mode: inside Electron (preload bridge), ?kiosk=1, or browser fullscreen.
+function syncPanelOnly() {
+  const on = Boolean(window.kioskAPI) || new URLSearchParams(location.search).has("kiosk") || Boolean(document.fullscreenElement);
+  document.body.classList.toggle("panel-only", on);
+}
+syncPanelOnly();
+document.addEventListener("fullscreenchange", syncPanelOnly);
+
+// Client-side UI prefs (persisted in localStorage; server persists idle/art-interval).
+const uiPrefs = { mat: false, weather: true, news: true };
+try { Object.assign(uiPrefs, JSON.parse(localStorage.getItem("wallportal-prefs") || "{}")); } catch { /* defaults */ }
+function saveUiPrefs() { try { localStorage.setItem("wallportal-prefs", JSON.stringify(uiPrefs)); } catch { /* private mode */ } }
+function applyUiPrefs() {
+  $("#artMat")?.classList.toggle("mat", uiPrefs.mat);
+  const m1 = $("#matChk"), m2 = $("#setMat");
+  if (m1) m1.checked = uiPrefs.mat;
+  if (m2) m2.checked = uiPrefs.mat;
+  const wx = document.querySelector(".art-weather");
+  if (wx) wx.style.display = uiPrefs.weather ? "" : "none";
+  const nw = $("#newsBox");
+  if (nw) nw.style.display = uiPrefs.news ? "" : "none";
+  const sw = $("#setWeather"), sn = $("#setNews");
+  if (sw) sw.checked = uiPrefs.weather;
+  if (sn) sn.checked = uiPrefs.news;
 }
 
 const stage = $("#stage");
@@ -66,6 +87,10 @@ function renderView() {
   document.querySelectorAll("[data-nav]").forEach((b) => b.classList.toggle("active", b.dataset.nav === r));
 }
 window.addEventListener("hashchange", renderView);
+// Explicit dock handlers (don't rely on hashchange alone — some webviews/touch stacks are flaky here).
+document.querySelectorAll("[data-nav]").forEach((b) => {
+  b.addEventListener("click", () => { location.hash = `#/${b.dataset.nav}`; renderView(); });
+});
 
 function applyPresenceUI(on) {
   presence = on;
@@ -248,9 +273,12 @@ $("#setIdle").addEventListener("change", async (e) => {
   await post("/api/idle", { seconds: parseInt(e.target.value, 10) });
   poll();
 });
-$("#setMat").addEventListener("change", (e) => {
-  $("#artMat").classList.toggle("mat", e.target.checked);
-  $("#matChk").checked = e.target.checked;
+$("#setMat").addEventListener("change", (e) => { uiPrefs.mat = e.target.checked; saveUiPrefs(); applyUiPrefs(); });
+$("#setWeather").addEventListener("change", (e) => { uiPrefs.weather = e.target.checked; saveUiPrefs(); applyUiPrefs(); });
+$("#setNews").addEventListener("change", (e) => { uiPrefs.news = e.target.checked; saveUiPrefs(); applyUiPrefs(); });
+$("#setArtInterval").addEventListener("change", async (e) => {
+  await post("/api/art-interval", { seconds: parseInt(e.target.value, 10) });
+  poll();
 });
 $("#setNight").addEventListener("click", async () => {
   await post("/api/night", { on: !(serverState?.manual_off === true) });
@@ -265,10 +293,7 @@ $("#idleSel").addEventListener("change", async (e) => {
   await post("/api/idle", { seconds: parseInt(e.target.value, 10) });
   renderProfile();
 });
-$("#matChk").addEventListener("change", (e) => {
-  $("#artMat").classList.toggle("mat", e.target.checked);
-  $("#setMat").checked = e.target.checked;
-});
+$("#matChk").addEventListener("change", (e) => { uiPrefs.mat = e.target.checked; saveUiPrefs(); applyUiPrefs(); });
 $("#presenceBtn").addEventListener("click", () => setPresence(!presence));
 $("#nightBtn").addEventListener("click", async () => {
   await post("/api/night", { on: !(serverState?.manual_off === true) });
@@ -313,21 +338,29 @@ function renderProfile() {
     `Estimates only — brightness, actual panel draw and host idle vary; measure with a plug meter before trusting them.`;
 }
 
-// Art slideshow
-async function initArt() {
-  try { artItems = await (await fetch("/api/artlist")).json(); } catch { artItems = []; }
-  if (!artItems.length) artItems = [{ url: "/art/gen/1.svg" }];
+// Art slideshow (interval is server-configured; restarted when it changes)
+let artTimer = null;
+let artIntervalSec = 8;
+function advanceArt() {
+  if (!artItems.length) return;
   const a = $("#artA"), b = $("#artB");
-  a.src = artItems[0].url; a.classList.add("show");
-  setInterval(() => {
-    artIdx = (artIdx + 1) % artItems.length;
-    const front = artFront ? a : b, back = artFront ? b : a;
-    back.src = artItems[artIdx].url;
-    const swap = () => { back.classList.add("show"); front.classList.remove("show"); };
-    back.onload = swap;
-    setTimeout(swap, 800);
-    artFront = !artFront;
-  }, 8000);
+  artIdx = (artIdx + 1) % artItems.length;
+  const front = artFront ? a : b, back = artFront ? b : a;
+  back.src = artItems[artIdx].url;
+  const swap = () => { back.classList.add("show"); front.classList.remove("show"); };
+  back.onload = swap;
+  setTimeout(swap, 800);
+  artFront = !artFront;
+}
+function restartArtTimer() {
+  if (artTimer) clearInterval(artTimer);
+  artTimer = setInterval(advanceArt, artIntervalSec * 1000);
+}
+async function initArt() {
+  try { artItems = await (await fetch("/api/artlist")).then(r => r.json()); } catch { artItems = []; }
+  if (!artItems.length) artItems = [{ url: "/art/gen/1.svg" }];
+  $("#artA").src = artItems[0].url; $("#artA").classList.add("show");
+  restartArtTimer();
 }
 
 // News ticker (art overlay)
@@ -378,6 +411,15 @@ async function poll() {
   if (serverState.idle_seconds && String(serverState.idle_seconds) !== idleSel.value && !walking) {
     const opt = [...idleSel.options].some((o) => o.value === String(serverState.idle_seconds));
     if (opt) { idleSel.value = String(serverState.idle_seconds); $("#setIdle").value = String(serverState.idle_seconds); }
+  } else if (serverState.idle_seconds) {
+    const sopt = [...$("#setIdle").options].some((o) => o.value === String(serverState.idle_seconds));
+    if (sopt) $("#setIdle").value = String(serverState.idle_seconds);
+  }
+  if (serverState.art_interval_seconds && serverState.art_interval_seconds !== artIntervalSec) {
+    artIntervalSec = serverState.art_interval_seconds;
+    restartArtTimer();
+    const sel = $("#setArtInterval");
+    if (sel && [...sel.options].some((o) => o.value === String(artIntervalSec))) sel.value = String(artIntervalSec);
   }
   updateTiles(serverState);
   if (serverState.news?.length && $("#newsTitle").textContent === "—") rotateNews();
@@ -391,6 +433,7 @@ async function init() {
     const o = document.createElement("option"); o.value = k; o.textContent = p.name; sel.appendChild(o);
   });
   sel.value = "radxa32";
+  applyUiPrefs();
   if (!location.hash) location.hash = "#/controls";
   renderProfile();
   renderView();

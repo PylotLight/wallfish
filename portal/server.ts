@@ -9,7 +9,7 @@
  * portal.json are embedded in compiled builds via file/JSON imports;
  * on-disk portal.json next to the source/executable overrides the bundled copy.
  */
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import * as net from "node:net";
 import * as dgram from "node:dgram";
 import * as path from "node:path";
@@ -89,6 +89,28 @@ const state = {
   version: 0, mode: "off", manual_off: false, presence: false,
   presence_since: START, mode_since: START, last_touch: START, idle_seconds: 60,
 };
+// Persisted settings (idle + art interval survive restarts where writable).
+const SETTINGS_FILE = process.env.PORTAL_STATE_FILE || path.join(APP_DIR, "portal-state.json");
+interface PersistedSettings { idle_seconds?: number; art_interval_seconds?: number }
+let persistedSettings: PersistedSettings = {};
+try {
+  if (existsSync(SETTINGS_FILE)) persistedSettings = JSON.parse(readFileSync(SETTINGS_FILE, "utf8"));
+} catch { /* defaults below */ }
+if (persistedSettings.idle_seconds) state.idle_seconds = Math.max(5, Math.min(3600, persistedSettings.idle_seconds));
+let artIntervalSeconds = Math.max(3, Math.min(600,
+  persistedSettings.art_interval_seconds ?? Number((CONFIG.art || {}).interval_seconds || 8)));
+let settingsWritable = true;
+function saveSettings(): void {
+  try {
+    writeFileSync(SETTINGS_FILE + ".tmp", JSON.stringify({ idle_seconds: state.idle_seconds, art_interval_seconds: artIntervalSeconds }));
+    renameSync(SETTINGS_FILE + ".tmp", SETTINGS_FILE);
+    settingsWritable = true;
+  } catch (e) {
+    if (settingsWritable) logEvent(`settings persistence unavailable (${SETTINGS_FILE}): ${e}`);
+    settingsWritable = false;
+  }
+}
+
 const weather: { data: any; fetched: number } = { data: null, fetched: 0 };
 const newsState: { items: any[]; fetched: number } = { items: [], fetched: 0 };
 const immichCache: { items: any[]; fetched: number } = { items: [], fetched: 0 };
@@ -673,6 +695,8 @@ function publicState(): any {
     weather: weather.data,
     news: newsState.items,
     mqtt_connected: mqtt.connected,
+    art_interval_seconds: artIntervalSeconds,
+    settings_writable: settingsWritable,
     uptime_seconds: Math.floor(Date.now() / 1000) - START,
   };
   return s;
@@ -758,6 +782,15 @@ async function handlePost(path: string, req: Request): Promise<Response> {
       if (dev?.command_topic) publish(dev.command_topic, String(clamped));
       logEvent(`thermostat -> ${clamped}`);
     }
+  } else if (path === "/api/art-interval") {
+    const secs = parseInt(String(data.seconds ?? ""), 10);
+    if (!Number.isNaN(secs)) {
+      artIntervalSeconds = Math.max(3, Math.min(600, secs));
+      state.version++;
+      saveSettings();
+      publish("wallportal/art_interval_seconds", String(artIntervalSeconds), true);
+      logEvent(`art_interval_seconds -> ${artIntervalSeconds}`);
+    }
   } else if (path === "/api/mode") {
     if (["art", "dashboard", "off"].includes(data.mode)) {
       state.manual_off = data.mode === "off";
@@ -771,6 +804,7 @@ async function handlePost(path: string, req: Request): Promise<Response> {
       state.idle_seconds = Math.max(5, Math.min(3600, secs));
       state.version++;
       publish("wallportal/idle_seconds", String(state.idle_seconds), true);
+      saveSettings();
       logEvent(`idle_seconds -> ${state.idle_seconds}`);
     }
   } else if (path === "/api/night") {

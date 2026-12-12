@@ -37,7 +37,8 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
 - ✅ Status page: mode, presence, MQTT connectivity, uptime, per-device
   state, sensors, recent events
 - ✅ Settings page: idle timeout, mat, night, presence simulation (test)
-- 🔜 Persisted settings (phase 1) — currently in-memory
+- ✅ Persisted settings: idle timeout + art interval server-side
+  (`PORTAL_STATE_FILE`, survives restarts), mat/weather/news toggles client-side (localStorage)
 - 🔜 Calendar page (ICS/CalDAV), hourly forecast strip
 - 💭 Now-playing / media glance card
 - 💭 Energy/cost card (device watt estimates → plug metering)

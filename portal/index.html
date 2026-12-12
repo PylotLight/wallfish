@@ -21,7 +21,7 @@
 
 <main>
   <section id="screenWrap">
-    <div id="stage" title="Simulated panel — tap/click anywhere">
+    <div id="stage">
       <!-- ART -->
       <div id="artMode" class="mode" hidden>
         <div id="artMat">
@@ -101,6 +101,21 @@
             </label>
             <label class="set-row"><span>Artwork mat (passe-partout)</span>
               <input type="checkbox" id="setMat">
+            </label>
+            <label class="set-row"><span>Artwork changes every</span>
+              <select id="setArtInterval">
+                <option value="5">5s</option>
+                <option value="15" selected>15s</option>
+                <option value="30">30s</option>
+                <option value="60">60s</option>
+                <option value="300">5min</option>
+              </select>
+            </label>
+            <label class="set-row"><span>Weather overlay (art)</span>
+              <input type="checkbox" id="setWeather" checked>
+            </label>
+            <label class="set-row"><span>News ticker (art)</span>
+              <input type="checkbox" id="setNews" checked>
             </label>
             <div class="set-row"><span>Night mode (panel off until touch)</span>
               <button type="button" id="setNight">Toggle</button>

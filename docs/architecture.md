@@ -87,8 +87,11 @@ embedded = standalone panel, works with only the LAN broker reachable.
 | `electron/config.json` (local, gitignored) | Portal URL, kiosk on/off, blank/unblank shell commands, poll interval |
 | Env | `MQTT_HOST/PORT`, `ART_DIR`, `PORT`, `IMMICH_API_KEY` (secret, optional), Electron `WALL_*` flags |
 
-Settings changed in the UI today (idle timeout) are **in-memory only** and
-reset on server restart — persisting them is roadmap phase 1.
+Settings changed in the UI (idle timeout, art interval) persist server-side
+to `PORTAL_STATE_FILE` (default `portal-state.json` next to the server);
+mat/weather/news toggles persist client-side in localStorage. In the
+cluster test deployment the state file lives on an ephemeral volume, so
+it survives pod restarts but not namespace deletion.
 
 ## Security posture
 
@@ -105,4 +108,4 @@ rather than the raw LoadBalancer ports.
 - Single-file server: fine at this scale, will split (state/api/adapters) when LIFX-style adapters multiply.
 - Demo content remains: thermostat tile + living-temp sensor are MQTT-fed
   pattern examples; camera tile is a placeholder (real: WebRTC/go2rtc).
-- No auth, no persistence of UI settings, no TLS.
+- No auth, no TLS. (UI settings persistence exists — see Configuration.)
