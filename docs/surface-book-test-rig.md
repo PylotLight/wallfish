@@ -58,6 +58,11 @@ Dual-boot while validating: keep Windows for EC-lock resets, firmware
 updates and an easy rollback. Shrink Windows by ≥50 GB (Disk Management);
 disable BitLocker/drive encryption **before** touching Secure Boot if enabled.
 
+> **Shortcut:** `scripts/surface-book-setup.sh` (in the repo tarball) automates
+> steps 2–6 below (repo, pinned 7.3.4 RPMs, versionlock/watchdog, nouveau
+> blacklist, iptsd/libwacom, cage/deps, Bun canary, repo extraction).
+> Secure Boot enrolment stays a separate manual step (`--secureboot` flag).
+
 ```bash
 # 1. Boot Fedora Workstation 45 USB (UEFI boot menu: Vol-Down + Power),
 #    keyboard base attached. Install (dual-boot), then set display scaling 200%.

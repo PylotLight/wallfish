@@ -13,6 +13,8 @@ electron/config.json
 .env
 *.secret
 
+/*.tar.gz
+
 # user artwork/photos (see art/README.md)
 art/*
 !art/README.md
