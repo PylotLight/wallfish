@@ -1,78 +1,154 @@
-# Wall Portal
+<p align="center">
+  <img src="docs/assets/logo.svg" width="112" alt="Wall Portal logo">
+</p>
 
-A minimal, customisable wall panel that is **digital art when idle** and a
-**home-automation control surface on touch** — no Home Assistant, no cloud
-accounts. One small portal server owns the state machine; a minimal Electron
-shell (or any browser) renders a modern glass UI; devices talk plain MQTT
-and LIFX LAN protocol.
+<h1 align="center">Wall Portal</h1>
 
-Current status: working prototype. The portal runs on the home k3s cluster
-and already controls two real LIFX lights; the Electron shell (latest beta)
-renders the same UI fullscreen and was screenshot-verified headless.
+<p align="center">
+  <strong>Art when idle. Controls on tap.</strong><br>
+  A minimal, customisable wall panel that displays digital art at rest and becomes a
+  home-automation control surface the moment you touch it — no Home Assistant, no cloud accounts.
+</p>
 
-## Layout
+<p align="center">
+  <a href="https://github.com/PylotLight/wall-portal/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/PylotLight/wall-portal/ci.yml?style=for-the-badge" alt="CI status"></a>
+  <a href="https://github.com/PylotLight/wall-portal/releases"><img src="https://img.shields.io/github/v/release/PylotLight/wall-portal?style=for-the-badge" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/Pure%20Bun%20%2B%20TypeScript-zero%20deps%20(server)-000000?style=for-the-badge" alt="Pure Bun + TypeScript, zero server dependencies">
+</p>
 
-```
-portal/      Portal server (Bun/TypeScript, zero deps) + glass web UI
-             server.ts · portal.json (device/topic registry) · index/app/style
-electron/    Minimal Electron kiosk shell (fullscreen, lockdown, display-power hooks)
-deploy/      Kubernetes test deployment (namespace kiosk-test) + apply.sh
-art/         Local artwork files (served by the portal; user content, not tracked)
-docs/        architecture · design · hardware · roadmap · features · decisions
-archive/     Retired experiments (first Home Assistant iteration — not deployed)
-```
+<p align="center">
+  <img src="docs/assets/art.jpg" width="100%" alt="Wall Portal at rest: artwork with just a clock, date and weather">
+</p>
 
-## Run the test stack
+## ✨ At a glance
 
-Cluster (k3s, namespace `kiosk-test`): Mosquitto + portal server.
+- **Art first.** Resting state is artwork with a whisper of clock / weather / news — anything that looks like a computer screen has failed.
+- **One tap to controls.** First tap shows the glass overlay (quick lights + dock), second tap opens controls. Swipe up for the control sheet, swipe down for notifications, sideways to browse artwork.
+- **Server owns the truth.** One small portal server owns mode (off / art / dashboard), presence and idle timing; panels are thin Electron shells. API is plain HTTP/JSON + MQTT.
+- **Real devices, plain protocols.** LIFX lights over the LAN protocol (power, brightness, colour temperature), anything else via MQTT topics declared in a JSON registry. No platform lock-in.
+- **Cheap to run.** Presence → art, walk away → asleep. The server is a ~55 MB Bun binary; presence-based blanking is the biggest power lever on a big panel.
+- **Self-hosted voice (optional).** Push-to-talk: Whisper STT → deterministic commands / your Ollama model → Kokoro/Piper TTS, all on your own hardware.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/art-favourite.jpg" alt="Art overlay with quick lights and the favourite button"><br><sub><b>Tap once</b> — quick lights, dock, and ♥ favourite this piece (or double-tap the art).</sub></td>
+    <td width="50%"><img src="docs/assets/controls.jpg" alt="Controls dashboard with LIFX tiles"><br><sub><b>Tap again</b> — live tiles from the device registry: LIFX power / brightness / temperature, climate, scenes.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/assets/notifications.jpg" alt="Notifications sheet"><br><sub><b>Swipe down</b> — tabbed Alerts / Events / News / Status, without leaving the artwork.</sub></td>
+    <td width="50%"><img src="docs/assets/art.jpg" alt="Art mode close-up"><br><sub><b>Swipe sideways</b> — browse the slideshow. Sideways, up and down gestures all fire on pointer-up, so drags are never misread as taps.</sub></td>
+  </tr>
+</table>
+
+## 🚀 Features
+
+- ✅ **Modes & gestures** — server-authoritative `off / art / dashboard`; tap → overlay → controls; swipe up = controls sheet, swipe down = notifications, sideways = prev/next artwork (neighbours preloaded)
+- ✅ **Favourites** — double-tap a piece (or the overlay ♥) to favourite it; persisted server-side, tiny ♥ chip while browsing, and a *Favourites only* art source in Settings
+- ✅ **Artwork** — your photos, generated pieces, Immich, and online sources (Wikimedia, Wallhaven, Openverse, Picsum, WallpaperAccess, Wallpapers.com; Unsplash/Pexels/Pixabay with your API key) — proxied + cached by the server, optional passe-partout mat
+- ✅ **Devices** — LIFX LAN protocol implemented in the portal (discovery, poll, power/brightness/temperature); generic MQTT switch/lock/climate tiles and scenes from `portal.json`
+- ✅ **News** — RSS ticker + notification tab; defaults to the Tech pack (Hacker News + Wccftech), fully editable feeds
+- ✅ **Mini-apps** (each gateable in Settings) — Notes with on-screen keyboard, Japanese kana/kanji study, Maps, AI search popup, Telegram/Discord chat, push-to-talk voice
+- ✅ **Updates** — in-app check/apply from a release manifest (SHA256-verified, your device registry is preserved), plus versioned install bundles
+- ✅ **Electron kiosk shell** — fullscreen lockdown, display blanking on sleep, embedded-server fallback mode for standalone panels
+
+## ⚡ Quick start
+
+### Option 1 — Linux appliance (recommended)
+
+Prebuilt server binary + systemd service, x64 or arm64:
 
 ```bash
-./deploy/apply.sh
-# → Custom portal: http://192.168.1.10:8099
-#   Portal state JSON: http://192.168.1.10:8099/api/state
-#   MQTT: mqtt://192.168.1.10:1883 (anonymous, LAN test only)
-./deploy/apply.sh   # re-run any time to ship portal/ changes
-kubectl delete namespace kiosk-test   # teardown
+# from https://github.com/PylotLight/wall-portal/releases — pick your arch:
+tar -xzf wall-portal-v<X.Y.Z>-linux-x64.tar.gz
+cd wall-portal-v<X.Y.Z>-linux-x64
+sudo ./install.sh      # /opt/wall-portal + systemd unit; state in /var/lib/wall-portal
+# → http://<this-host>:8099
 ```
 
-Local portal only (needs a reachable Mosquitto; LIFX works LAN-wide):
+Then edit `/opt/wall-portal/portal/portal.json` with your devices (your lights' IPs/serials), drop photos in `/var/lib/wall-portal/art`, and open the URL in a browser or point the Electron shell at it. Details: [`INSTALL.md`](INSTALL.md).
+
+### Option 2 — Run from source (Bun canary)
 
 ```bash
-ART_DIR=$PWD/art PORT=18081 MQTT_HOST=192.168.1.10 bun run portal/server.ts
-# → http://127.0.0.1:18081   (append ?kiosk=1 for panel-only view)
-```
+git clone https://github.com/PylotLight/wall-portal.git && cd wall-portal
+cp portal/portal.json portal/portal.local.json   # your real device registry (gitignored)
+ART_DIR=$PWD/art PORT=18081 MQTT_HOST=192.168.1.10 \
+  WALL_PORTAL_CONFIG=$PWD/portal/portal.local.json \
+  bun run portal/server.ts
+# → http://127.0.0.1:18081   (?kiosk=1 for the panel-only view)
 
-Electron shell (laptop/VM first, appliance later):
-
-```bash
 cd electron && bun install
 PORTAL_URL=http://192.168.1.10:8099 bun run start:windowed   # dev
 PORTAL_URL=http://192.168.1.10:8099 bun run start            # fullscreen kiosk
 ```
 
-See [`electron/README.md`](electron/README.md) for the full shell docs,
-headless screenshot test, embedded-server mode, and the Armbian + Cage
-minimal-OS recipe for the Radxa Zero 3W.
+### Option 3 — k3s test stack
 
-## Docs
+```bash
+./deploy/apply.sh   # Mosquitto + portal in namespace kiosk-test (re-run to ship portal/ changes)
+# → http://192.168.1.10:8099        kubectl delete namespace kiosk-test   # teardown
+```
 
-- [Architecture & tech stack](docs/architecture.md) — components, protocols, modes, deployment shapes
-- [Design](docs/design.md) — glass UI principles, modes/pages, interaction rules
-- [Hardware & products](docs/hardware.md) — SBC/display shortlists, power, enclosure, buying checks
-- [Surface Book 1 test rig](docs/surface-book-test-rig.md) — interim touch/Electron test device: distro choice, install path, quirks
-- [Roadmap](docs/roadmap.md) — phases with exit criteria
-- [Features](docs/features.md) — catalogue: implemented, demo, planned, backlog
-- [Decisions](docs/decisions/) — ADRs for the load-bearing choices
-- [Research log](docs/research-log.md) — dated raw research the above was distilled from
+> The cluster MQTT is anonymous LAN-only — fine for a trusted home LAN test, not exposed to untrusted networks.
 
-## Principles
+## 🧭 How it works
 
-- **Server owns the truth.** Mode (off/art/dashboard), presence, idle timing
-  and device state live on the portal server; clients only render and send
-  touch/presence events. (A client-side timer bug taught us this — ADR 0003.)
-- **Art first, controls on tap.** Idle the panel shows art with subtle
-  clock/weather/news; any touch brings controls; walk away and it sleeps.
-- **Cheap to run.** Presence-based blanking is the biggest lever; the
-  portal server is a few tens of MB; e-ink satellites are an option later.
-- **Plain protocols, no platform lock-in.** HTTP/JSON, MQTT, LIFX LAN.
-  Devices join by declaring topics in `portal/portal.json`.
+```
+ presence/touch ──► ┌──────────────────┐ ──links──►  LIFX bulbs (LAN protocol)
+                    │  Portal server   │ ──MQTT───►  broker (devices, sensors, scenes)
+   Electron shell ◄─┤  (Bun/TS, owns   │
+   or any browser   │   mode + state)  │ ──HTTP───►  weather · RSS news · online art (cached)
+                    └──────────────────┘ ──HTTPS──►  your Whisper / Kokoro / Ollama (optional)
+```
+
+One server is authoritative for mode, presence and idle timing (ADR 0003); clients render state and send touch/presence events, so every panel stays in sync. A central server on your NAS/cluster is the primary shape; embedded mode on the panel is the standalone fallback (ADR 0006).
+
+| Path | What |
+|---|---|
+| `portal/` | Server (`server.ts`) + glass web UI (`app.ts` transpiled at serve-time, `index.html`, `style.css`) + `portal.json` device registry (example values) |
+| `electron/` | Kiosk shell: fullscreen lockdown, display-power hooks, screenshot tour |
+| `packaging/` | systemd unit + `install.sh` for the Linux appliance package |
+| `scripts/` | `make-bundle.sh` (source bundle + update manifest), `package-linux.sh` (binary appliance tarball) |
+| `deploy/` | k3s test stack (`apply.sh` prefers your gitignored `portal/portal.local.json`) |
+| `docs/` | Architecture, design, hardware, roadmap, features, ADRs, research log |
+
+## ⚙️ Configuration
+
+- **Devices:** declare them in `portal.json` (copy it to `portal.local.json` and point `WALL_PORTAL_CONFIG` at it — your copy is gitignored). LIFX entries need `serial` + `ip`; MQTT devices need state/command topics.
+- **Everything else** (idle timeouts, art source/interval, feeds, weather location, mini-app gates, voice/TTS endpoints, update manifest URL) lives in **Settings** on the panel and persists server-side.
+- **Environment:** `PORT`, `MQTT_HOST`/`MQTT_PORT`, `ART_DIR`, `PORTAL_STATE_FILE`, `WALL_PORTAL_CONFIG`, `PORTAL_NOTES_FILE` — see [`INSTALL.md`](INSTALL.md) and [`electron/README.md`](electron/README.md).
+
+## 🛠️ Development
+
+Pure Bun + TypeScript everywhere — no Python, no JavaScript sources, zero server dependencies.
+
+```bash
+bun install                       # root toolchain (typecheck/fmt)
+bun run typecheck                 # bun check portal electron   (canary)
+bun run fmt:check                 # bun fmt --check
+bun lint --no-script --rule '@typescript-eslint/no-explicit-any: off' --rule 'no-empty: off' portal/*.ts electron/*.ts
+bun run --cwd electron shot       # headless screenshot tour (art → gestures → pages)
+./scripts/package-linux.sh        # build the appliance tarball into dist/
+./scripts/make-bundle.sh          # build the source bundle + in-app update manifest
+```
+
+Tagged releases (`vX.Y.Z`) are built by GitHub Actions: CI typechecks/formats/lints on every push, and a tag produces the source bundle, both Linux appliance tarballs, and an `manifest.json` you can point Settings → Updates at (or serve statically anywhere).
+
+## 📚 Docs
+
+- [Architecture](docs/architecture.md) · [Design](docs/design.md) · [Features](docs/features.md) · [Roadmap](docs/roadmap.md)
+- [Hardware & products](docs/hardware.md) · [Surface Book test rig](docs/surface-book-test-rig.md)
+- [Decisions (ADRs)](docs/decisions/) · [Research log](docs/research-log.md) · [Install](INSTALL.md)
+
+## 📌 Status
+
+Working prototype, currently `v0.2.0`: the portal runs on a home k3s cluster driving two real LIFX lights, and the Electron shell is the test-rig display on a Surface Book 1. Calendar/camera/media integrations and the final Radxa + panel hardware pick are roadmap phases — see [`docs/roadmap.md`](docs/roadmap.md).
+
+## 🤝 Contributing
+
+Issues and PRs welcome. Small, obvious rules: keep the server zero-dependency and pure TypeScript, keep the art screen minimal at rest, and run the typecheck/fmt/lint trio above before pushing.
+
+## 📄 License
+
+MIT — see [LICENSE](LICENSE).

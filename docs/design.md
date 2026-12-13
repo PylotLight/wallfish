@@ -1,8 +1,9 @@
 # Design
 
 Principles and the current glass UI, so future changes stay coherent.
-Captured references: `electron/shots/beta46-{art,dash}.png` (Electron beta46
-under Xvfb) and `electron/shots/shot-{art,dash}.png` (Electron 38).
+Captured references: `docs/assets/{art,art-favourite,controls,notifications}.jpg`
+(Electron shot tour under Xvfb — `bun run shot` in `electron/` regenerates
+the full set into `electron/shots/`.)
 
 ## Principles
 
