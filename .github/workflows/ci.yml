@@ -26,7 +26,8 @@ jobs:
       # recurse into itself, so lint is invoked directly with --no-script.
       # The two rules are off: pragmatic any-typing and empty catch blocks.
       - name: Lint
-        run: bun lint --no-script --rule '@typescript-eslint/no-explicit-any: off' --rule 'no-empty: off' portal/*.ts electron/*.ts
+        run: |
+          bun lint --no-script --rule '@typescript-eslint/no-explicit-any: off' --rule 'no-empty: off' portal/*.ts electron/*.ts
       - name: Build Electron shell
         run: |
           bun install --cwd electron --frozen-lockfile
