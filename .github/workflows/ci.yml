@@ -18,6 +18,9 @@ jobs:
           bun-version: canary
       - name: Install root toolchain
         run: bun install --frozen-lockfile
+      # Electron types must exist before `bun check` sees electron/*.ts.
+      - name: Install Electron shell deps
+        run: bun install --cwd electron --frozen-lockfile
       - name: Typecheck
         run: bun run typecheck
       - name: Format check
@@ -29,9 +32,7 @@ jobs:
         run: |
           bun lint --no-script --rule '@typescript-eslint/no-explicit-any: off' --rule 'no-empty: off' portal/*.ts electron/*.ts
       - name: Build Electron shell
-        run: |
-          bun install --cwd electron --frozen-lockfile
-          bun run --cwd electron build
+        run: bun run --cwd electron build
       - name: Smoke-test the portal server
         run: |
           mkdir -p /tmp/wp-art
