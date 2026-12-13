@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: canary
+      - name: Install root toolchain
+        run: bun install --frozen-lockfile
+      - name: Typecheck
+        run: bun run typecheck
+      - name: Format check
+        run: bun run fmt:check
+      # A package.json script literally named "lint" makes canary `bun lint`
+      # recurse into itself, so lint is invoked directly with --no-script.
+      # The two rules are off: pragmatic any-typing and empty catch blocks.
+      - name: Lint
+        run: bun lint --no-script --rule '@typescript-eslint/no-explicit-any: off' --rule 'no-empty: off' portal/*.ts electron/*.ts
+      - name: Build Electron shell
+        run: |
+          bun install --cwd electron --frozen-lockfile
+          bun run --cwd electron build
+      - name: Smoke-test the portal server
+        run: |
+          mkdir -p /tmp/wp-art
+          ART_DIR=/tmp/wp-art PORT=18123 PORTAL_STATE_FILE=/tmp/wp-state.json \
+            bun run portal/server.ts > /tmp/wp-server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true; cat /tmp/wp-server.log' EXIT
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:18123/api/state > /tmp/wp-state-api.json 2>/dev/null && break
+            sleep 1
+          done
+          python3 -c "import json; s=json.load(open('/tmp/wp-state-api.json')); assert s['mode'] in ('off','art','dashboard'), s['mode']; assert 'settings' in s; print('state ok:', s['mode'])"
+          curl -fsS http://127.0.0.1:18123/app.js | head -3
+          python3 -c "import json; json.load(open('/tmp/wp-state-api.json')); print('api json ok')"

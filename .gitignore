@@ -12,6 +12,8 @@ portal/wall-portal-arm64
 
 # local config & secrets (examples are tracked)
 electron/config.json
+portal/portal.local.json
+electron/shots/
 .env
 *.secret
 

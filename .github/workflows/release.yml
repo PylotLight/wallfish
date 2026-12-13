@@ -1,0 +1,108 @@
+name: Release
+
+# Tag vX.Y.Z matching portal/package.json's version → GitHub Release with:
+#   - wall-portal-vX.Y.Z.tar.gz        source bundle (in-app updater payload)
+#   - wall-portal-vX.Y.Z-linux-x64.tar.gz / -linux-arm64.tar.gz
+#                                      appliance packages (binary + systemd)
+#   - manifest.json                    what Settings → Updates polls
+# Manual dispatch builds the same artifacts without publishing a release.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-version:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag must match portal/package.json
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          PKG=$(python3 -c "import json; print(json.load(open('portal/package.json'))['version'])")
+          if [ "$TAG" != "$PKG" ]; then
+            echo "tag v$TAG != portal/package.json version $PKG" >&2
+            exit 1
+          fi
+          echo "version ok: $PKG"
+
+  linux-binary:
+    needs: verify-version
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: canary
+      - name: Package linux-${{ matrix.arch }}
+        run: ARCH=${{ matrix.arch }} ./scripts/package-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
+
+  source-bundle:
+    needs: verify-version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build source bundle + manifest
+        run: ./scripts/make-bundle.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-bundle
+          path: |
+            dist/*.tar.gz
+            dist/manifest.json
+          if-no-files-found: error
+
+  release:
+    needs: [linux-binary, source-bundle]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+      - name: Finalize update manifest
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          TARBALL="wall-portal-v${VERSION}.tar.gz"
+          SHA=$(sha256sum "dist/$TARBALL" | cut -d' ' -f1)
+          cat > dist/manifest.json <<EOF
+          {
+            "version": "${VERSION}",
+            "tarball_url": "${TARBALL}",
+            "sha256": "${SHA}",
+            "notes": "Wall Portal v${VERSION} — see INSTALL.md"
+          }
+          EOF
+          ls -la dist && cat dist/manifest.json
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.tar.gz
+            dist/*.sha256
+            dist/manifest.json

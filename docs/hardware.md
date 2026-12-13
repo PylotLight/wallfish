@@ -67,10 +67,10 @@ touch regressions on 7.0.x, no S0ix) and rollback:
 
 ## Already owned / in use
 
-- **LIFX Living Room** — serial `d073d53bbc60`, 192.168.1.67 (DHCP; the
-  portal re-discovers by serial via unicast scan). Controlled via LIFX LAN
-  protocol by the portal; also fully usable via the user's `lifx` CLI.
-- **LIFX Bedroom** — serial `d073d55bc042`, 192.168.1.117. Same.
+- **LIFX ×2** (Living Room, Bedroom) — serials/IPs live in the local
+  (gitignored) `portal/portal.local.json`; the portal re-discovers by serial
+  via unicast scan. Controlled via LIFX LAN protocol by the portal; also
+  fully usable via the user's `lifx` CLI.
 - Home k3s cluster (1 node) currently hosts the test portal + Mosquitto.
 
 ## Expansion hardware (when the software earns it)

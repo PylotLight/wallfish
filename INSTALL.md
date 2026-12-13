@@ -4,6 +4,24 @@ Two supported shapes: **thin client** (Electron shell on the device, portal
 server centrally on the cluster) and **standalone** (Electron + embedded
 portal server on the same device). Pick after the first smoke test.
 
+## Option 0 — Linux appliance package (server binary + systemd)
+
+From a [GitHub Release](https://github.com/PylotLight/wall-portal/releases)
+(`wall-portal-v<X.Y.Z>-linux-x64.tar.gz` or `-linux-arm64.tar.gz`), or build
+one locally with `./scripts/package-linux.sh`:
+
+```bash
+tar -xzf wall-portal-v*.tar.gz && cd wall-portal-v*
+sudo ./install.sh
+# → http://<this-host>:8099, service: wall-portal (journalctl -u wall-portal)
+```
+
+Installs the AOT server binary to `/opt/wall-portal` (`portal/` web assets
+beside it), state + art to `/var/lib/wall-portal`, and enables the systemd
+unit. Upgrades replace binary/assets only — your `portal.json` registry and
+`/var/lib/wall-portal` state are preserved. Point an Electron shell (below)
+or any browser at the URL to use it as a panel.
+
 ## Get the bundle
 
 Either copy a prebuilt bundle, or build one from this repo:
@@ -42,10 +60,14 @@ folder (`portal/`) next to `electron/`; no Python anywhere.
 
 ## Updating
 
-- **In-app:** Settings → Updates → set the manifest URL (e.g. served from
-  the cluster or any static host), *Check now*, then *Update now* from the
-  popup banner. The apply step verifies the bundle SHA256, copies updated
-  portal files, and flags that a restart is needed to run them.
+- **In-app:** Settings → Updates → set the manifest URL (a release publish
+  provides one: `https://github.com/PylotLight/wall-portal/releases/latest/download/manifest.json`,
+  or serve `dist/manifest.json` + tarball from any static host), *Check now*,
+  then *Update now* from the popup banner. The apply step verifies the bundle
+  SHA256, copies updated portal files (your `portal.json` registry is
+  preserved), and flags that a restart is needed to run them. This path is
+  for source installs; binary installs update by re-running the new
+  tarball's `install.sh` and restarting the service.
 - **Full bundle (including Electron shell):** copy a new tarball over,
   restart the shell/service. Electron shell updates cannot hot-swap
   themselves — hence the restart.
@@ -55,8 +77,9 @@ folder (`portal/`) next to `electron/`; no Python anywhere.
 
 ## Data & config to preserve across updates
 
-- `portal/portal.json` — device registry (apply preserves via server-side
-  settings file; bundle updates overwrite it — diff before replacing)
+- `portal/portal.json` — device registry (tracked copy has placeholder
+  IPs/serials; your real one is `portal.local.json`, gitignored. In-app
+  updates and `install.sh` upgrades both preserve the live registry)
 - Server state file (`portal-state.json` / `/state` volume) — settings
 - `portal-notes.json` — notes mini-app data
 - `art/` — your photos (never in the bundle)

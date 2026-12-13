@@ -115,8 +115,9 @@ Deployed 2026-12-12 (see ../kiosk-test/):
 ## Update 2026-12-12 (later): no HA — custom portal + OS options
 
 User does not use Home Assistant and doesn't want it in the stack. HA deployment/services
-were removed from `kiosk-test` (seed files archived at `kiosk-test/archive/ha-seed/`;
-the `ha-config` PVC is intentionally retained dormant, unmounted).
+were removed from `kiosk-test` (seed files lived in `archive/ha-seed/` until the
+public-repo cleanup removed them — git history retains them; the `ha-config` PVC
+is intentionally retained dormant, unmounted).
 
 ### Idle bug found & fixed
 Old simulator: mode transitions lived in the browser tab's JS timer and required
@@ -205,8 +206,8 @@ Built and tested 2026-12-12:
   (`~/.bun/install/global/node_modules/lifx-cli/src/{cli,client,packet}.ts`,
   config `~/.config/lifx-cli/config.json`). Discovery via unicast scan from the
   cluster pod works (broadcast does not cross pod networking):
-  - Living Room — serial `d073d53bbc60`, 192.168.1.67
-  - Bedroom — serial `d073d55bc042`, 192.168.1.117
+  - Living Room + Bedroom — two LIFX bulbs (serials/IPs in the local
+    gitignored `portal/portal.local.json`, not in the public tree)
 - Portal server now implements the same LIFX LAN protocol in stdlib Python
   (UDP 56700, unicast IP+serial, GetColor 101→LightState 107,
   SetLightPower 117 / SetColor 102 with ack_required expecting type 45),

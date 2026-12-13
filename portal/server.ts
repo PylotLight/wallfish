@@ -2282,19 +2282,27 @@ async function handlePost(path: string, req: Request): Promise<Response> {
       writeFileSync(tarPath, buf);
       await execFileAsync("tar", ["-xzf", tarPath, "-C", dir]);
       const copied: string[] = [],
+        skipped: string[] = [],
         errors: string[] = [];
       for (const f of [
         "server.ts",
         "index.html",
-        "app.js",
+        "app.ts",
+        "imports.d.ts",
         "style.css",
         "portal.json",
         "package.json",
       ]) {
         const src = nodePath.join(dir, "portal", f);
         if (!existsSync(src)) continue;
+        const dest = nodePath.join(APP_DIR, f);
+        // Never overwrite the live device registry with the bundle's example.
+        if (f === "portal.json" && existsSync(dest)) {
+          skipped.push(f);
+          continue;
+        }
         try {
-          cpSync(src, nodePath.join(APP_DIR, f));
+          cpSync(src, dest);
           copied.push(f);
         } catch (e) {
           errors.push(`${f}: ${e}`);
@@ -2306,9 +2314,10 @@ async function handlePost(path: string, req: Request): Promise<Response> {
       return jsonRes({
         ok: copied.length > 0,
         copied,
+        skipped,
         errors,
         restart_required: true,
-        note: "Portal files updated. Restart the server/Electron shell to run the new version (cluster: roll the deployment).",
+        note: "Portal files updated (your portal.json registry was preserved). Restart the server/Electron shell to run the new version (cluster: roll the deployment).",
       });
     } catch (e) {
       updateState.error = String(e);

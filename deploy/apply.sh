@@ -8,12 +8,18 @@ NS=kiosk-test
 
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
+# Real device registry (your IPs/serials) stays local + gitignored; the
+# tracked portal/portal.json is only an example with placeholder values.
+PORTAL_JSON=portal/portal.json
+[ -f portal/portal.local.json ] && PORTAL_JSON=portal/portal.local.json
+
 kubectl create configmap kiosk-sim-app -n "$NS" \
   --from-file=server.ts=portal/server.ts \
   --from-file=index.html=portal/index.html \
   --from-file=app.ts=portal/app.ts \
   --from-file=style.css=portal/style.css \
-  --from-file=portal.json=portal/portal.json \
+  --from-file=imports.d.ts=portal/imports.d.ts \
+  --from-file=portal.json="$PORTAL_JSON" \
   --from-file=package.json=portal/package.json \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
