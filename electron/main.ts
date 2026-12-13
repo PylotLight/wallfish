@@ -1,4 +1,3 @@
-"use strict";
 /**
  * Minimal Electron shell for the custom wall portal.
  *
@@ -17,25 +16,51 @@
  * fight the portal's own off state. Display power is done via wlopm/xset
  * commands from config instead; OS suspend is disabled at the OS level.
  */
-const { app, BrowserWindow, globalShortcut, ipcMain, powerMonitor, screen, session } = require("electron");
-const { exec } = require("node:child_process");
-const { spawn } = require("node:child_process");
-const fs = require("node:fs");
-const path = require("node:path");
+import {
+  app,
+  BrowserWindow,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  powerMonitor,
+  screen,
+  session,
+} from "electron";
+import { exec, spawn, type ChildProcess } from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
 
-function loadConfig() {
+interface ShellConfig {
+  portalUrl: string;
+  kiosk: boolean;
+  blankCommand: string;
+  unblankCommand: string;
+  dimCommand: string;
+  pollMs: number;
+  embeddedServer: boolean;
+  serverScript: string;
+  serverBin: string;
+}
+function loadConfig(): ShellConfig {
   const cfgPath = path.join(__dirname, "config.json");
-  let cfg = {};
-  try { cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8")); } catch { /* defaults below */ }
+  let cfg: any = {};
+  try {
+    cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+  } catch {
+    /* defaults below */
+  }
   return {
-    portalUrl: process.env.PORTAL_URL || cfg.portalUrl || "http://127.0.0.1:8099",
+    portalUrl:
+      process.env.PORTAL_URL || cfg.portalUrl || "http://127.0.0.1:8099",
     kiosk: process.env.WALL_KIOSK !== "0" && cfg.kiosk !== false,
     blankCommand: process.env.WALL_BLANK_CMD || cfg.blankCommand || "",
     unblankCommand: process.env.WALL_UNBLANK_CMD || cfg.unblankCommand || "",
     dimCommand: process.env.WALL_DIM_CMD || cfg.dimCommand || "",
     pollMs: Number(process.env.WALL_POLL_MS || cfg.pollMs || 2000),
     embeddedServer: process.env.WALL_EMBEDDED_SERVER === "1",
-    serverScript: process.env.WALL_SERVER_TS || path.join(__dirname, "..", "portal", "server.ts"),
+    serverScript:
+      process.env.WALL_SERVER_TS ||
+      path.join(__dirname, "..", "portal", "server.ts"),
     serverBin: process.env.WALL_SERVER_BIN || "",
   };
 }
@@ -44,57 +69,74 @@ const CFG = loadConfig();
 const SHOT_PREFIX = process.env.WALL_SHOT_PREFIX || "";
 
 if (process.env.WALL_DISABLE_GPU === "1") app.disableHardwareAcceleration();
-if (process.env.WALL_OZONE) app.commandLine.appendSwitch("ozone-platform", process.env.WALL_OZONE);
+if (process.env.WALL_OZONE)
+  app.commandLine.appendSwitch("ozone-platform", process.env.WALL_OZONE);
 // Wayland: Electron >= 38.2 uses Wayland by default; older builds need the switch above.
 
-let win = null;
-let serverChild = null;
-let lastMode = null;
+let win: BrowserWindow | null = null;
+let serverChild: ChildProcess | null = null;
+let lastMode: string | null = null;
 let blanked = false;
 
 let hwBrightness = 100;
-function applyHwBrightness(target) {
+function applyHwBrightness(target: number): void {
   // Hardware dimming (DDC) when configured; the renderer CSS-fallbacks otherwise
   // (it checks window.__hwDim to avoid double-dimming).
   if (!CFG.dimCommand || target === hwBrightness) return;
   hwBrightness = target;
   runCmd(CFG.dimCommand.replaceAll("{value}", String(target)), "dim");
-  try { win?.webContents.executeJavaScript("window.__hwDim = true").catch(() => {}); } catch {}
+  try {
+    win?.webContents.executeJavaScript("window.__hwDim = true").catch(() => {});
+  } catch {}
 }
 
-function runCmd(cmd, label) {
+function runCmd(cmd: string, label: string): void {
   if (!cmd) return;
   exec(cmd, { timeout: 5000 }, (err) => {
-    console.log(`[display] ${label}: ${cmd}${err ? ` -> FAILED ${err.message}` : " -> ok"}`);
+    console.log(
+      `[display] ${label}: ${cmd}${err ? ` -> FAILED ${err.message}` : " -> ok"}`,
+    );
   });
 }
 
-function portalLoadUrl() {
+function portalLoadUrl(): string {
   try {
     const u = new URL(CFG.portalUrl);
     if (CFG.kiosk || SHOT_PREFIX) u.searchParams.set("kiosk", "1");
     return u.toString();
-  } catch { return CFG.portalUrl; }
+  } catch {
+    return CFG.portalUrl;
+  }
 }
 
-function portalOrigin() {
-  try { return new URL(CFG.portalUrl).origin; } catch { return null; }
+function portalOrigin(): string | null {
+  try {
+    return new URL(CFG.portalUrl).origin;
+  } catch {
+    return null;
+  }
 }
 
-async function waitForPortal(tries = 60) {
+async function waitForPortal(tries = 60): Promise<boolean> {
   for (let i = 0; i < tries; i++) {
     try {
       const r = await fetch(`${CFG.portalUrl.replace(/\/$/, "")}/api/state`);
       if (r.ok) return true;
-    } catch { /* not up yet */ }
+    } catch {
+      /* not up yet */
+    }
     await new Promise((r) => setTimeout(r, 500));
   }
   return false;
 }
 
-function startEmbeddedServer() {
+function startEmbeddedServer(): void {
   let port = "8099";
-  try { port = new URL(CFG.portalUrl).port || "8099"; } catch { /* keep default */ }
+  try {
+    port = new URL(CFG.portalUrl).port || "8099";
+  } catch {
+    /* keep default */
+  }
   const env = {
     ...process.env,
     PORT: port,
@@ -103,16 +145,25 @@ function startEmbeddedServer() {
     MQTT_PORT: process.env.MQTT_PORT || "1883",
   };
   if (CFG.serverBin) {
-    console.log(`[embedded] starting compiled portal server: ${CFG.serverBin} (port ${port})`);
+    console.log(
+      `[embedded] starting compiled portal server: ${CFG.serverBin} (port ${port})`,
+    );
     serverChild = spawn(CFG.serverBin, [], { env, stdio: "inherit" });
   } else {
-    console.log(`[embedded] starting portal server: bun run ${CFG.serverScript} (port ${port})`);
-    serverChild = spawn("bun", ["run", CFG.serverScript], { env, stdio: "inherit" });
+    console.log(
+      `[embedded] starting portal server: bun run ${CFG.serverScript} (port ${port})`,
+    );
+    serverChild = spawn("bun", ["run", CFG.serverScript], {
+      env,
+      stdio: "inherit",
+    });
   }
-  serverChild.on("exit", (code) => console.log(`[embedded] portal server exited (${code})`));
+  serverChild.on("exit", (code) =>
+    console.log(`[embedded] portal server exited (${code})`),
+  );
 }
 
-function applyMode(mode) {
+function applyMode(mode: string): void {
   if (mode === lastMode) return;
   console.log(`[portal] mode ${lastMode} -> ${mode}`);
   if (mode === "off" && !blanked) {
@@ -125,22 +176,25 @@ function applyMode(mode) {
   lastMode = mode;
 }
 
-function startModePoll() {
+function startModePoll(): void {
   const tick = async () => {
     try {
       const r = await fetch(`${CFG.portalUrl.replace(/\/$/, "")}/api/state`);
       if (r.ok) {
         const s = await r.json();
         if (s && typeof s.mode === "string") applyMode(s.mode);
-        if (s && typeof s.display_brightness_pct === "number") applyHwBrightness(s.display_brightness_pct);
+        if (s && typeof s.display_brightness_pct === "number")
+          applyHwBrightness(s.display_brightness_pct);
       }
-    } catch { /* portal briefly down; load watchdog handles the UI side */ }
+    } catch {
+      /* portal briefly down; load watchdog handles the UI side */
+    }
   };
   tick();
   setInterval(tick, Math.max(500, CFG.pollMs));
 }
 
-function createWindow() {
+function createWindow(): BrowserWindow {
   const shot = Boolean(SHOT_PREFIX);
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
   win = new BrowserWindow({
@@ -164,13 +218,19 @@ function createWindow() {
 
   // Lockdown: never navigate away from the portal origin, no extra windows.
   const origin = portalOrigin();
-  win.webContents.on("will-navigate", (event, url) => {
+  (win as BrowserWindow).webContents.on("will-navigate", (event, url) => {
     try {
       if (origin && new URL(url).origin !== origin) event.preventDefault();
-    } catch { event.preventDefault(); }
+    } catch {
+      event.preventDefault();
+    }
   });
-  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  win.webContents.on("context-menu", (event) => event.preventDefault());
+  (win as BrowserWindow).webContents.setWindowOpenHandler(() => ({
+    action: "deny",
+  }));
+  (win as BrowserWindow).webContents.on("context-menu", (event) =>
+    event.preventDefault(),
+  );
 
   // Kiosk re-assertion: some Wayland compositors drop fullscreen/kiosk when the
   // window maps; re-apply on load and whenever fullscreen is left (non-shot).
@@ -180,35 +240,47 @@ function createWindow() {
     const now = Date.now();
     if (now - lastAssert < 2000) return;
     lastAssert = now;
-    try { win.setKiosk(true); win.setFullScreen(true); } catch (e) { console.log(`[kiosk] assert failed: ${e.message}`); }
+    try {
+      win.setKiosk(true);
+      win.setFullScreen(true);
+    } catch (e: any) {
+      console.log(`[kiosk] assert failed: ${e.message}`);
+    }
   };
-  win.webContents.on("did-finish-load", assertKiosk);
+  (win as BrowserWindow).webContents.on("did-finish-load", assertKiosk);
   win.on("leave-full-screen", () => setTimeout(assertKiosk, 600));
-  win.webContents.on("did-fail-load", (_e, code, desc) => {
-    console.log(`[load] failed (${code} ${desc}); retrying in 5s -> ${CFG.portalUrl}`);
-    setTimeout(() => { if (win && !win.isDestroyed()) win.loadURL(portalLoadUrl()).catch(() => {}); }, 5000);
+  (win as BrowserWindow).webContents.on("did-fail-load", (_e, code, desc) => {
+    console.log(
+      `[load] failed (${code} ${desc}); retrying in 5s -> ${CFG.portalUrl}`,
+    );
+    setTimeout(() => {
+      if (win && !win.isDestroyed())
+        win.loadURL(portalLoadUrl()).catch(() => {});
+    }, 5000);
   });
 
   if (shot) {
-    win.webContents.once("did-finish-load", async () => {
+    (win as BrowserWindow).webContents.once("did-finish-load", async () => {
       const delay = Number(process.env.WALL_SHOT_DELAY_MS || 3000);
       await new Promise((r) => setTimeout(r, delay));
       try {
-        const img = await win.webContents.capturePage();
+        const img = await (win as BrowserWindow).webContents.capturePage();
         const artPath = `${SHOT_PREFIX}-art.png`;
         fs.mkdirSync(path.dirname(path.resolve(artPath)), { recursive: true });
         fs.writeFileSync(artPath, img.toPNG());
         console.log(`[shot] wrote ${artPath}`);
-        const tapStage = () => win.webContents.executeJavaScript(
-          "(()=>{const el=document.querySelector('#stage');const o={pointerId:7,bubbles:true,clientX:640,clientY:400};el.dispatchEvent(new PointerEvent('pointerdown',o));el.dispatchEvent(new PointerEvent('pointerup',o));})()"
-        );
-        const swipeStage = (x1, y1, x2, y2) => win.webContents.executeJavaScript(
-          `(()=>{const el=document.querySelector('#stage');el.dispatchEvent(new PointerEvent('pointerdown',{pointerId:9,bubbles:true,clientX:${x1},clientY:${y1}}));el.dispatchEvent(new PointerEvent('pointerup',{pointerId:9,bubbles:true,clientX:${x2},clientY:${y2}}));})()`
-        );
+        const tapStage = () =>
+          (win as BrowserWindow).webContents.executeJavaScript(
+            "(()=>{const el=document.querySelector('#stage');const o={pointerId:7,bubbles:true,clientX:640,clientY:400};el.dispatchEvent(new PointerEvent('pointerdown',o));el.dispatchEvent(new PointerEvent('pointerup',o));})()",
+          );
+        const swipeStage = (x1, y1, x2, y2) =>
+          (win as BrowserWindow).webContents.executeJavaScript(
+            `(()=>{const el=document.querySelector('#stage');el.dispatchEvent(new PointerEvent('pointerdown',{pointerId:9,bubbles:true,clientX:${x1},clientY:${y1}}));el.dispatchEvent(new PointerEvent('pointerup',{pointerId:9,bubbles:true,clientX:${x2},clientY:${y2}}));})()`,
+          );
         // Gesture tour: swipe up = control sheet, swipe down = close, swipe down again = notifications, swipe up = close.
         await swipeStage(640, 620, 640, 260);
         await new Promise((r) => setTimeout(r, 1200));
-        const imgSheet = await win.webContents.capturePage();
+        const imgSheet = await (win as BrowserWindow).webContents.capturePage();
         const sheetPath = `${SHOT_PREFIX}-sheet.png`;
         fs.writeFileSync(sheetPath, imgSheet.toPNG());
         console.log(`[shot] wrote ${sheetPath}`);
@@ -216,86 +288,88 @@ function createWindow() {
         await new Promise((r) => setTimeout(r, 700));
         await swipeStage(640, 300, 640, 620);
         await new Promise((r) => setTimeout(r, 1200));
-        const imgNotif = await win.webContents.capturePage();
+        const imgNotif = await (win as BrowserWindow).webContents.capturePage();
         const notifPath = `${SHOT_PREFIX}-notif.png`;
         fs.writeFileSync(notifPath, imgNotif.toPNG());
         console.log(`[shot] wrote ${notifPath}`);
-        await win.webContents.executeJavaScript(
-          "document.querySelector('[data-notif-tab=\"news\"]')?.click()"
+        await (win as BrowserWindow).webContents.executeJavaScript(
+          "document.querySelector('[data-notif-tab=\"news\"]')?.click()",
         );
         await new Promise((r) => setTimeout(r, 1200));
-        const imgNews = await win.webContents.capturePage();
+        const imgNews = await (win as BrowserWindow).webContents.capturePage();
         const newsPath = `${SHOT_PREFIX}-notif-news.png`;
         fs.writeFileSync(newsPath, imgNews.toPNG());
         console.log(`[shot] wrote ${newsPath}`);
-        await win.webContents.executeJavaScript(
-          "document.querySelector('[data-notif-tab=\"alerts\"]')?.click()"
+        await (win as BrowserWindow).webContents.executeJavaScript(
+          "document.querySelector('[data-notif-tab=\"alerts\"]')?.click()",
         );
         await swipeStage(640, 620, 640, 300);
         await new Promise((r) => setTimeout(r, 700));
         await tapStage(); // first tap: art overlay (quick lights)
         await new Promise((r) => setTimeout(r, 1200));
-        const imgOv = await win.webContents.capturePage();
+        const imgOv = await (win as BrowserWindow).webContents.capturePage();
         const ovPath = `${SHOT_PREFIX}-overlay.png`;
         fs.writeFileSync(ovPath, imgOv.toPNG());
         console.log(`[shot] wrote ${ovPath}`);
         await tapStage(); // second tap: controls
         await new Promise((r) => setTimeout(r, 2500));
-        const img2 = await win.webContents.capturePage();
+        const img2 = await (win as BrowserWindow).webContents.capturePage();
         const dashPath = `${SHOT_PREFIX}-dash.png`;
         fs.writeFileSync(dashPath, img2.toPNG());
         console.log(`[shot] wrote ${dashPath}`);
         // Exercise dock navigation explicitly (status, settings, apps, notes).
         for (const page of ["status", "settings", "apps"]) {
-          await win.webContents.executeJavaScript(
-            `document.querySelector('#dashMode [data-nav="${page}"]')?.click()`
+          await (win as BrowserWindow).webContents.executeJavaScript(
+            `document.querySelector('#dashMode [data-nav="${page}"]')?.click()`,
           );
           await new Promise((r) => setTimeout(r, 1500));
-          const imgP = await win.webContents.capturePage();
+          const imgP = await (win as BrowserWindow).webContents.capturePage();
           const pagePath = `${SHOT_PREFIX}-${page}.png`;
           fs.writeFileSync(pagePath, imgP.toPNG());
           console.log(`[shot] wrote ${pagePath}`);
           if (page === "settings") {
-            await win.webContents.executeJavaScript(
-              "document.querySelector('[data-set-tab=\"art\"]')?.click()"
+            await (win as BrowserWindow).webContents.executeJavaScript(
+              "document.querySelector('[data-set-tab=\"art\"]')?.click()",
             );
             await new Promise((r) => setTimeout(r, 1000));
-            const imgA = await win.webContents.capturePage();
+            const imgA = await (win as BrowserWindow).webContents.capturePage();
             const artSetPath = `${SHOT_PREFIX}-settings-art.png`;
             fs.writeFileSync(artSetPath, imgA.toPNG());
             console.log(`[shot] wrote ${artSetPath}`);
           }
           if (page === "apps") {
-            await win.webContents.executeJavaScript(
-              "document.querySelector('[data-app-open=\"notes\"]')?.click() || document.querySelector('#appsGrid .app-card')?.click()"
+            await (win as BrowserWindow).webContents.executeJavaScript(
+              "document.querySelector('[data-app-open=\"notes\"]')?.click() || document.querySelector('#appsGrid .app-card')?.click()",
             );
             await new Promise((r) => setTimeout(r, 1500));
-            const imgN = await win.webContents.capturePage();
+            const imgN = await (win as BrowserWindow).webContents.capturePage();
             const notesPath = `${SHOT_PREFIX}-notes.png`;
             fs.writeFileSync(notesPath, imgN.toPNG());
             console.log(`[shot] wrote ${notesPath}`);
-            await win.webContents.executeJavaScript(
-              "document.querySelector('[data-nav=\"apps\"]')?.click()"
+            await (win as BrowserWindow).webContents.executeJavaScript(
+              "document.querySelector('[data-nav=\"apps\"]')?.click()",
             );
             await new Promise((r) => setTimeout(r, 900));
-            await win.webContents.executeJavaScript(
-              "[...document.querySelectorAll('#appsGrid .app-card')].find((c) => c.textContent.includes('Voice'))?.click()"
+            await (win as BrowserWindow).webContents.executeJavaScript(
+              "[...document.querySelectorAll('#appsGrid .app-card')].find((c) => c.textContent.includes('Voice'))?.click()",
             );
             await new Promise((r) => setTimeout(r, 1200));
-            const imgV = await win.webContents.capturePage();
+            const imgV = await (win as BrowserWindow).webContents.capturePage();
             const voicePath = `${SHOT_PREFIX}-voice.png`;
             fs.writeFileSync(voicePath, imgV.toPNG());
             console.log(`[shot] wrote ${voicePath}`);
           }
         }
-      } catch (e) {
+      } catch (e: any) {
         console.error("[shot] failed:", e);
       }
       app.quit();
     });
   }
 
-  win.loadURL(portalLoadUrl()).catch((e) => console.log(`[load] initial load failed: ${e.message}`));
+  win
+    .loadURL(portalLoadUrl())
+    .catch((e) => console.log(`[load] initial load failed: ${e.message}`));
   return win;
 }
 
@@ -307,11 +381,17 @@ if (!gotLock) {
     appMenuOff();
     // Voice app: allow microphone (push-to-talk) + notifications, deny the rest.
     try {
-      session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) =>
-        cb(permission === "media" || permission === "notifications"));
-      session.defaultSession.setPermissionCheckHandler((_wc, permission) =>
-        permission === "media" || permission === "notifications");
-    } catch (e) { console.log(`[permissions] setup failed: ${e.message}`); }
+      session.defaultSession.setPermissionRequestHandler(
+        (_wc, permission, cb) =>
+          cb(permission === "media" || permission === "notifications"),
+      );
+      session.defaultSession.setPermissionCheckHandler(
+        (_wc, permission) =>
+          permission === "media" || permission === "notifications",
+      );
+    } catch (e: any) {
+      console.log(`[permissions] setup failed: ${e.message}`);
+    }
     if (CFG.embeddedServer) {
       startEmbeddedServer();
       const up = await waitForPortal();
@@ -322,16 +402,23 @@ if (!gotLock) {
 
     if (CFG.kiosk && !SHOT_PREFIX) {
       try {
-        globalShortcut.register("Alt+Tab", () => console.log("[keys] Alt+Tab swallowed (kiosk)"));
-        globalShortcut.register("Alt+F4", () => console.log("[keys] Alt+F4 swallowed (kiosk)"));
-      } catch (e) {
-        console.log(`[keys] global shortcuts unavailable on this platform/session: ${e.message}`);
+        globalShortcut.register("Alt+Tab", () =>
+          console.log("[keys] Alt+Tab swallowed (kiosk)"),
+        );
+        globalShortcut.register("Alt+F4", () =>
+          console.log("[keys] Alt+F4 swallowed (kiosk)"),
+        );
+      } catch (e: any) {
+        console.log(
+          `[keys] global shortcuts unavailable on this platform/session: ${e.message}`,
+        );
       }
     }
 
     powerMonitor.on("resume", () => {
       console.log("[power] system resumed; reloading portal");
-      if (win && !win.isDestroyed()) win.loadURL(portalLoadUrl()).catch(() => {});
+      if (win && !win.isDestroyed())
+        win.loadURL(portalLoadUrl()).catch(() => {});
     });
 
     // AI-search / signed-in Maps popup: separate window with a persistent
@@ -341,12 +428,22 @@ if (!gotLock) {
         const u = new URL(String(url));
         if (u.protocol !== "https:" && u.protocol !== "http:") return;
         const popup = new BrowserWindow({
-          width: 1180, height: 820, autoHideMenuBar: true, backgroundColor: "#111111",
-          webPreferences: { partition: "persist:ai-browser", sandbox: true, contextIsolation: true, nodeIntegration: false },
+          width: 1180,
+          height: 820,
+          autoHideMenuBar: true,
+          backgroundColor: "#111111",
+          webPreferences: {
+            partition: "persist:ai-browser",
+            sandbox: true,
+            contextIsolation: true,
+            nodeIntegration: false,
+          },
         });
         popup.setMenuBarVisibility(false);
         popup.loadURL(u.toString()).catch(() => {});
-      } catch (e) { console.log(`[open-window] refused: ${e.message}`); }
+      } catch (e: any) {
+        console.log(`[open-window] refused: ${e.message}`);
+      }
     });
 
     ipcMain.on("wall-touch", (_e, source) => {
@@ -359,15 +456,20 @@ if (!gotLock) {
   });
 
   app.on("before-quit", () => {
-    try { globalShortcut.unregisterAll(); } catch { /* ignore */ }
+    try {
+      globalShortcut.unregisterAll();
+    } catch {
+      /* ignore */
+    }
     if (serverChild && !serverChild.killed) serverChild.kill("SIGTERM");
   });
   app.on("window-all-closed", () => app.quit());
 }
 
-function appMenuOff() {
+function appMenuOff(): void {
   try {
-    const { Menu } = require("electron");
     Menu.setApplicationMenu(null);
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
 }

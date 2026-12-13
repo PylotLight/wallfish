@@ -30,13 +30,17 @@ PORTAL_URL=http://192.168.1.10:8099 bun run start:windowed   # dev, windowed
 PORTAL_URL=http://192.168.1.10:8099 bun run start            # fullscreen kiosk
 ```
 
-Headless screenshot test (writes `shots/shot-art.png` + `shots/shot-dash.png`,
-simulates a tap between them):
+Headless screenshot test (builds the TS shell, then captures art / overlay /
+control sheet / notifications / dashboard / status / settings / apps pages):
 
 ```bash
-WALL_SHOT_PREFIX=$PWD/shots/shot PORTAL_URL=http://127.0.0.1:18081 \
-  xvfb-run -a -s "-screen 0 1280x800x24" ./node_modules/.bin/electron . --no-sandbox
+bun run shot   # = bun run build && WALL_SHOT_PREFIX=./shots/shot … electron dist-electron/main.js
 ```
+
+The shell is TypeScript (`main.ts`/`preload.ts`) compiled with
+`bun build --external electron` into `dist-electron/` (CJS) — the
+`--external electron` flag is load-bearing: bundling the electron npm shim
+breaks the sandboxed preload.
 
 Measured during development (x86, Xvfb, software rendering): 6 Electron
 processes totalling ~501 MB summed RSS at ~6s (shared pages double-counted —

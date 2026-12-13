@@ -39,7 +39,7 @@ for standalone panels / offline resilience.
 | Panel OS (target) | Armbian minimal (Bookworm) on Radxa Zero 3W | Mainline-ish kernel, long update runway; Radxa OS Debian is the fallback. See [hardware](hardware.md). |
 | Compositor | Cage (wlroots/Wayland) | Single-app kiosk compositor, no desktop. X11+Openbox is the fallback route. |
 | Panel shell | Electron **46.0.0-beta.3** (pinned) | Fullscreen/lockdown/power hooks; preload bridge for touch. Beta because that's the current release line; stable 45.x is the fallback pin. |
-| UI | Vanilla HTML/CSS/JS, glass design system | No framework build step; container-query units scale type to the panel. Same code in browser and Electron. Screenshots in `electron/shots/`. |
+| UI | TypeScript (`portal/app.ts`) + CSS, glass design system | Transpiled at serve-time by `Bun.Transpiler` (no build artifact to go stale); container-query units scale type to the panel. Same code in browser and Electron. Toolchain: `bun check` / `bun fmt` / `bun lint --no-script …` (canary). |
 | Portal server | Bun + TypeScript, zero dependencies (`portal/server.ts`) | `Bun.serve` HTTP, hand-rolled MQTT + LIFX clients over native sockets, fetch-based weather/news, art server. Runs via `bun run`, JIT-compiled binary, or canary AOT binary (ADR 0005). |
 | Broker | Mosquitto | The automation backbone every device speaks. |
 | Device adapters | LIFX LAN (in-server), MQTT-generic (registry) | New device types = new registry entry or a small adapter function. Optional complex logic later: Node-RED on the same broker (logic only, not UI). |

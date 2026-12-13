@@ -1,20 +1,77 @@
 "use strict";
-const $ = (s) => document.querySelector(s);
+const $ = (s: string): any => document.querySelector(s);
+const $$ = (s: string): any => document["querySelectorAll"](s);
 
 // Hardware profiles: panel/host watts are estimates for budgeting, labelled as such in UI.
 const PROFILES = {
-  radxa32:  { name: "Radxa Zero 3W + 32in 1080p PCAP (AliExpress open-frame)", w: 1920, h: 1080, diag: 32, panelW: 28, hostW: 5,  sleepW: 1.0, note: "SBC ~5W est. under browser load; panel estimate — verify seller spec. Touch: true PCAP." },
-  dell24:   { name: "Dell P2424HT 24in 1080p + refurb mini-PC", w: 1920, h: 1080, diag: 23.8, panelW: 22, hostW: 12, sleepW: 1.5, note: "Anti-glare IPS; mini-PC idle ~12W measured class. Touch: true PCAP." },
-  elo43:    { name: "Elo 4304L 43in FHD PCAP + mini-PC", w: 1920, h: 1080, diag: 43, panelW: 50, hostW: 12, sleepW: 3.8, note: "Elo typical ON 50W, sleep 2.3W (panel) per spec sheet. 51 ppi — soft up close." },
-  frame43:  { name: "Samsung Frame 43in 4K + IR overlay + mini-PC", w: 3840, h: 2160, diag: 43, panelW: 80, hostW: 12, sleepW: 1.0, note: "Panel draw is a signage-guide class estimate (43in: 65-100W). Best art; IR touch retrofit." },
-  inkposter:{ name: "InkPoster 31.5in Spectra 6 e-ink (art only)", w: 2560, h: 1440, diag: 31.5, panelW: 0, hostW: 0, sleepW: 0, note: "0W holding image; 25,000mAh battery up to ~1yr/charge (vendor). Refresh 10-20s, NO touch." },
-  e1004:    { name: "Seeed reTerminal E1004 13.3in e-ink ESP32 (DIY)", w: 1200, h: 1600, diag: 13.3, panelW: 0, hostW: 0, sleepW: 0, note: "Deep-sleep ESP32; up to ~6mo at 6h refresh (vendor). Refresh ~20s, buttons only, no touchscreen." },
+  radxa32: {
+    name: "Radxa Zero 3W + 32in 1080p PCAP (AliExpress open-frame)",
+    w: 1920,
+    h: 1080,
+    diag: 32,
+    panelW: 28,
+    hostW: 5,
+    sleepW: 1.0,
+    note: "SBC ~5W est. under browser load; panel estimate — verify seller spec. Touch: true PCAP.",
+  },
+  dell24: {
+    name: "Dell P2424HT 24in 1080p + refurb mini-PC",
+    w: 1920,
+    h: 1080,
+    diag: 23.8,
+    panelW: 22,
+    hostW: 12,
+    sleepW: 1.5,
+    note: "Anti-glare IPS; mini-PC idle ~12W measured class. Touch: true PCAP.",
+  },
+  elo43: {
+    name: "Elo 4304L 43in FHD PCAP + mini-PC",
+    w: 1920,
+    h: 1080,
+    diag: 43,
+    panelW: 50,
+    hostW: 12,
+    sleepW: 3.8,
+    note: "Elo typical ON 50W, sleep 2.3W (panel) per spec sheet. 51 ppi — soft up close.",
+  },
+  frame43: {
+    name: "Samsung Frame 43in 4K + IR overlay + mini-PC",
+    w: 3840,
+    h: 2160,
+    diag: 43,
+    panelW: 80,
+    hostW: 12,
+    sleepW: 1.0,
+    note: "Panel draw is a signage-guide class estimate (43in: 65-100W). Best art; IR touch retrofit.",
+  },
+  inkposter: {
+    name: "InkPoster 31.5in Spectra 6 e-ink (art only)",
+    w: 2560,
+    h: 1440,
+    diag: 31.5,
+    panelW: 0,
+    hostW: 0,
+    sleepW: 0,
+    note: "0W holding image; 25,000mAh battery up to ~1yr/charge (vendor). Refresh 10-20s, NO touch.",
+  },
+  e1004: {
+    name: "Seeed reTerminal E1004 13.3in e-ink ESP32 (DIY)",
+    w: 1200,
+    h: 1600,
+    diag: 13.3,
+    panelW: 0,
+    hostW: 0,
+    sleepW: 0,
+    note: "Deep-sleep ESP32; up to ~6mo at 6h refresh (vendor). Refresh ~20s, buttons only, no touchscreen.",
+  },
 };
 
-let serverMode = "off";            // from portal server (authoritative)
+let serverMode = "off"; // from portal server (authoritative)
 let presence = false;
-let serverState = null;
-let artItems = [], artIdx = 0, artFront = true;
+let serverState: any = null;
+let artItems: any[] = [],
+  artIdx = 0,
+  artFront = true;
 let tilesSig = "";
 let newsIdx = 0;
 let walking = false;
@@ -25,7 +82,8 @@ const ICON_PATHS = {
   fan: '<circle cx="12" cy="12" r="1.5"/><path d="M12 10.6C10.2 7.6 10.4 4.9 12 3.4c1.6 1.5 1.8 4.2 0 7.2z"/><path d="M12 10.6C10.2 7.6 10.4 4.9 12 3.4c1.6 1.5 1.8 4.2 0 7.2z" transform="rotate(120 12 12)"/><path d="M12 10.6C10.2 7.6 10.4 4.9 12 3.4c1.6 1.5 1.8 4.2 0 7.2z" transform="rotate(240 12 12)"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   thermo: '<path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/>',
-  video: '<rect x="2" y="6" width="13" height="12" rx="2"/><path d="m15 10 7-3.5v11L15 14"/>',
+  video:
+    '<rect x="2" y="6" width="13" height="12" rx="2"/><path d="m15 10 7-3.5v11L15 14"/>',
   moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
   activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
@@ -33,7 +91,8 @@ const ICON_PATHS = {
   book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
   pin: '<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
   chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
-  sparkles: '<path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
+  sparkles:
+    '<path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 19v3"/>',
   dot: '<circle cx="12" cy="12" r="3.2"/>',
 };
@@ -44,7 +103,10 @@ function iconSvg(name) {
 
 // Panel-only mode: inside Electron (preload bridge), ?kiosk=1, or browser fullscreen.
 function syncPanelOnly() {
-  const on = Boolean(window.kioskAPI) || new URLSearchParams(location.search).has("kiosk") || Boolean(document.fullscreenElement);
+  const on =
+    Boolean((window as any).kioskAPI) ||
+    new URLSearchParams(location.search).has("kiosk") ||
+    Boolean(document.fullscreenElement);
   document.body.classList.toggle("panel-only", on);
 }
 syncPanelOnly();
@@ -52,11 +114,25 @@ document.addEventListener("fullscreenchange", syncPanelOnly);
 
 // Client-side UI prefs (persisted in localStorage; server persists idle/art-interval).
 const uiPrefs = { mat: false };
-try { Object.assign(uiPrefs, JSON.parse(localStorage.getItem("wallportal-prefs") || "{}")); } catch { /* defaults */ }
-function saveUiPrefs() { try { localStorage.setItem("wallportal-prefs", JSON.stringify(uiPrefs)); } catch { /* private mode */ } }
+try {
+  Object.assign(
+    uiPrefs,
+    JSON.parse(localStorage.getItem("wallportal-prefs") || "{}"),
+  );
+} catch {
+  /* defaults */
+}
+function saveUiPrefs() {
+  try {
+    localStorage.setItem("wallportal-prefs", JSON.stringify(uiPrefs));
+  } catch {
+    /* private mode */
+  }
+}
 function applyUiPrefs() {
   $("#artMat")?.classList.toggle("mat", uiPrefs.mat);
-  const m1 = $("#matChk"), m2 = $("#setMat");
+  const m1 = $("#matChk"),
+    m2 = $("#setMat");
   if (m1) m1.checked = uiPrefs.mat;
   if (m2) m2.checked = uiPrefs.mat;
   // Weather/news visibility is server settings now (see applyServerSettings).
@@ -65,13 +141,19 @@ function applyUiPrefs() {
 const stage = $("#stage");
 const ppi = (p) => Math.round(Math.hypot(p.w, p.h) / p.diag);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const route = () => (location.hash.replace(/^#\/?/, "") || "controls");
+const route = () => location.hash.replace(/^#\/?/, "") || "controls";
 
 async function post(path, body) {
   try {
-    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+    const r = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
     return await r.json();
-  } catch (e) { return null; }
+  } catch {
+    return null;
+  }
 }
 
 // Effective view: server off > art (server mode or #/art route) > dashboard page by route.
@@ -81,35 +163,53 @@ function renderView() {
   $("#artMode").hidden = !(serverMode !== "off" && showArt);
   $("#offMode").hidden = serverMode !== "off";
   $("#dashMode").hidden = !(serverMode === "dashboard" && !showArt);
-  for (const p of ["controls", "status", "settings", "apps", "app-notes", "app-japanese", "app-voice", "app-maps", "app-chat", "app-ai"]) {
+  for (const p of [
+    "controls",
+    "status",
+    "settings",
+    "apps",
+    "app-notes",
+    "app-japanese",
+    "app-voice",
+    "app-maps",
+    "app-chat",
+    "app-ai",
+  ]) {
     const el = $("#page-" + p);
     if (el) el.hidden = r !== p;
   }
-  if (r !== renderView._prev) {
+  if (r !== (renderView as any)._prev) {
     if (r === "app-notes") loadNotes();
     if (r === "app-japanese") renderJapanese();
     if (r === "app-chat") loadChat();
-    renderView._prev = r;
+    (renderView as any)._prev = r;
   }
-  document.querySelectorAll("[data-nav]").forEach((b) => b.classList.toggle("active", b.dataset.nav === r));
+  $$("[data-nav]").forEach((b) =>
+    b.classList.toggle("active", b.dataset.nav === r),
+  );
 }
 window.addEventListener("hashchange", renderView);
 // Explicit dock handlers (don't rely on hashchange alone — some webviews/touch stacks are flaky here).
-document.querySelectorAll("[data-nav]").forEach((b) => {
-  b.addEventListener("click", () => { location.hash = `#/${b.dataset.nav}`; renderView(); });
+$$("[data-nav]").forEach((b) => {
+  b.addEventListener("click", () => {
+    location.hash = `#/${b.dataset.nav}`;
+    renderView();
+  });
 });
 
 function applyPresenceUI(on) {
   presence = on;
   $("#artPresence").textContent = on ? "presence detected" : "no presence";
-  $("#presenceBtn").textContent = on ? "Simulate: person leaves" : "Simulate: someone walks up";
+  $("#presenceBtn").textContent = on
+    ? "Simulate: person leaves"
+    : "Simulate: someone walks up";
 }
 
 // --- touch: first tap on art shows the overlay; second tap goes to controls.
 // Server stays in art mode for overlay taps (intent:"overlay"); only the
 // controls intent switches mode. Overlay auto-hides after the configured idle.
 let overlayShown = false;
-let overlayTimer = null;
+let overlayTimer: ReturnType<typeof setTimeout> | null = null;
 function showOverlay() {
   overlayShown = true;
   const ov = $("#artOverlay");
@@ -120,16 +220,25 @@ function hideOverlay() {
   overlayShown = false;
   const ov = $("#artOverlay");
   if (ov) ov.hidden = true;
-  if (overlayTimer) { clearTimeout(overlayTimer); overlayTimer = null; }
+  if (overlayTimer) {
+    clearTimeout(overlayTimer);
+    overlayTimer = null;
+  }
 }
 function resetOverlayTimer() {
   if (overlayTimer) clearTimeout(overlayTimer);
   const sec = serverState?.settings?.overlay_idle_seconds || 12;
   overlayTimer = setTimeout(hideOverlay, sec * 1000);
 }
-function onTouch(source, ev) {
-  try { window.kioskAPI?.touch?.(source); } catch (e) { /* browser-only */ }
-  const inOverlay = Boolean(ev?.target?.closest?.("#artOverlay, #controlSheet, #notifSheet, #osk"));
+function onTouch(source: string, ev?: any) {
+  try {
+    (window as any).kioskAPI?.touch?.(source);
+  } catch (e) {
+    /* browser-only */
+  }
+  const inOverlay = Boolean(
+    ev?.target?.closest?.("#artOverlay, #controlSheet, #notifSheet, #osk"),
+  );
   if (serverMode === "art") {
     if (inOverlay) {
       resetOverlayTimer();
@@ -183,11 +292,15 @@ function updateQuickLights(s) {
     if (!el) continue;
     el.classList.toggle("on", Boolean(d.on));
     const st = el.querySelector(".ql-state");
-    if (st) st.textContent = d.available ? `${d.on ? "on" : "off"} · ${d.brightness_pct ?? "--"}%` : "unreachable";
+    if (st)
+      st.textContent = d.available
+        ? `${d.on ? "on" : "off"} · ${d.brightness_pct ?? "--"}%`
+        : "unreachable";
   }
 }
 document.addEventListener("keydown", (e) => {
-  if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || ""))
+    return;
   if (e.key.toLowerCase() === "p") setPresence(!presence);
   else onTouch("key");
 });
@@ -201,7 +314,9 @@ async function setPresence(on) {
 function tileStateText(d) {
   if (d.type === "climate") return "";
   if (d.type === "lifx") {
-    return d.available ? `${d.on ? "on" : "off"} · ${d.brightness_pct ?? "--"}% · ${d.kelvin ?? "--"}K` : "unreachable";
+    return d.available
+      ? `${d.on ? "on" : "off"} · ${d.brightness_pct ?? "--"}% · ${d.kelvin ?? "--"}K`
+      : "unreachable";
   }
   if (d.type === "lock") return d.on ? "locked" : "unlocked";
   return d.on ? "on" : "off";
@@ -233,23 +348,35 @@ function buildTiles(s) {
           <button type="button" class="temp-chip" data-lifx-temp="2700">2700K</button>
           <button type="button" class="temp-chip" data-lifx-temp="4000">4000K</button>
         </div>`;
-      div.querySelector("[data-lifx-power]").addEventListener("click", async (ev) => {
-        ev.stopPropagation();
-        const cur = (serverState?.devices || []).find((x) => x.id === d.id);
-        const next = !(cur?.on === true);
-        div.classList.toggle("on", next);
-        await post("/api/light", { id: d.id, on: next });
-        poll();
-      });
-      div.querySelector("[data-lifx-bright]").addEventListener("change", async (ev) => {
-        ev.stopPropagation();
-        await post("/api/lifx", { id: d.id, action: "brightness", brightness_pct: parseInt(ev.target.value, 10) });
-        poll();
-      });
-      div.querySelectorAll("[data-lifx-temp]").forEach((btn) => {
+      div
+        .querySelector("[data-lifx-power]")!
+        .addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          const cur = (serverState?.devices || []).find((x) => x.id === d.id);
+          const next = !(cur?.on === true);
+          div.classList.toggle("on", next);
+          await post("/api/light", { id: d.id, on: next });
+          poll();
+        });
+      div
+        .querySelector("[data-lifx-bright]")!
+        .addEventListener("change", async (ev) => {
+          ev.stopPropagation();
+          await post("/api/lifx", {
+            id: d.id,
+            action: "brightness",
+            brightness_pct: parseInt(ev.target.value, 10),
+          });
+          poll();
+        });
+      div.querySelectorAll<HTMLElement>("[data-lifx-temp]").forEach((btn) => {
         btn.addEventListener("click", async (ev) => {
           ev.stopPropagation();
-          await post("/api/lifx", { id: d.id, action: "temp", kelvin: parseInt(btn.dataset.lifxTemp, 10) });
+          await post("/api/lifx", {
+            id: d.id,
+            action: "temp",
+            kelvin: parseInt(btn.dataset.lifxTemp || "2700", 10),
+          });
           poll();
         });
       });
@@ -264,7 +391,14 @@ function buildTiles(s) {
         const cur = (serverState?.devices || []).find((x) => x.id === d.id);
         const next = !(cur?.on === true);
         b.classList.toggle("on", next);
-        b.querySelector(".tile-state").textContent = d.type === "lock" ? (next ? "locked" : "unlocked") : (next ? "on" : "off");
+        b.querySelector(".tile-state")!.textContent =
+          d.type === "lock"
+            ? next
+              ? "locked"
+              : "unlocked"
+            : next
+              ? "on"
+              : "off";
         await post("/api/light", { id: d.id, on: next });
         poll();
       });
@@ -300,14 +434,22 @@ function buildTiles(s) {
     ev.stopPropagation();
     const cur = (serverState?.devices || []).find((x) => x.type === "climate");
     if (!cur) return;
-    const v = Math.round(((cur.value ?? 21) + parseFloat(btn.dataset.thermo)) * 2) / 2;
+    const v =
+      Math.round(((cur.value ?? 21) + parseFloat(btn.dataset.thermo)) * 2) / 2;
     await post("/api/thermostat", { value: v });
     poll();
   };
 }
 function updateTiles(s) {
-  const sig = JSON.stringify([(s.devices || []).map((d) => d.id), (s.sensors || []).map((x) => x.id), (s.scenes || []).map((x) => x.id)]);
-  if (sig !== tilesSig) { tilesSig = sig; buildTiles(s); }
+  const sig = JSON.stringify([
+    (s.devices || []).map((d) => d.id),
+    (s.sensors || []).map((x) => x.id),
+    (s.scenes || []).map((x) => x.id),
+  ]);
+  if (sig !== tilesSig) {
+    tilesSig = sig;
+    buildTiles(s);
+  }
   for (const d of s.devices || []) {
     const el = document.querySelector(`[data-device="${d.id}"]`);
     if (!el) continue;
@@ -318,34 +460,49 @@ function updateTiles(s) {
       el.classList.toggle("on", !!d.on);
       const st = el.querySelector(".tile-state");
       if (st) st.textContent = tileStateText(d);
-      const range = el.querySelector("[data-lifx-bright]");
-      if (range && d.brightness_pct != null && document.activeElement !== range) range.value = d.brightness_pct;
+      const range = el.querySelector<HTMLInputElement>("[data-lifx-bright]");
+      if (range && d.brightness_pct != null && document.activeElement !== range)
+        range.value = d.brightness_pct;
     }
   }
   for (const sn of s.sensors || []) {
     const el = document.querySelector(`[data-sensor="${sn.id}"]`);
-    if (el) el.querySelector(".tile-state").textContent = `${sn.value ?? "—"}${sn.unit || ""}`;
+    if (el)
+      el.querySelector(".tile-state")!.textContent =
+        `${sn.value ?? "—"}${sn.unit || ""}`;
   }
 }
 
 // --- status page
 function fmtUptime(sec) {
   if (!sec && sec !== 0) return "—";
-  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+  const h = Math.floor(sec / 3600),
+    m = Math.floor((sec % 3600) / 60);
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 function renderStatus(s) {
-  const rows = (pairs) => pairs.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+  const rows = (pairs) =>
+    pairs.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
   $("#statusPortal").innerHTML = rows([
-    ["Mode", s.mode], ["Presence", s.presence ? "detected" : "none"],
+    ["Mode", s.mode],
+    ["Presence", s.presence ? "detected" : "none"],
     ["MQTT broker", s.mqtt_connected ? "connected" : "reconnecting…"],
-    ["Idle → art", `${s.idle_seconds}s`], ["Uptime", fmtUptime(s.uptime_seconds)],
+    ["Idle → art", `${s.idle_seconds}s`],
+    ["Uptime", fmtUptime(s.uptime_seconds)],
   ]);
-  $("#statusDevices").innerHTML = rows((s.devices || []).map((d) =>
-    [d.name, d.type === "climate" ? `${d.value}${d.unit || ""}` : tileStateText(d)]));
-  $("#statusSensors").innerHTML = rows((s.sensors || []).map((x) =>
-    [x.name, `${x.value ?? "—"}${x.unit || ""}`]));
-  $("#statusEvents").innerHTML = (s.events || []).slice(0, 12).map((e) => `<li>${e.replace(/</g, "&lt;")}</li>`).join("");
+  $("#statusDevices").innerHTML = rows(
+    (s.devices || []).map((d) => [
+      d.name,
+      d.type === "climate" ? `${d.value}${d.unit || ""}` : tileStateText(d),
+    ]),
+  );
+  $("#statusSensors").innerHTML = rows(
+    (s.sensors || []).map((x) => [x.name, `${x.value ?? "—"}${x.unit || ""}`]),
+  );
+  $("#statusEvents").innerHTML = (s.events || [])
+    .slice(0, 12)
+    .map((e) => `<li>${e.replace(/</g, "&lt;")}</li>`)
+    .join("");
 }
 
 // --- settings page bindings
@@ -354,22 +511,45 @@ $("#setIdle").addEventListener("change", async (e) => {
   await post("/api/idle", { seconds: parseInt(e.target.value, 10) });
   poll();
 });
-$("#setMat").addEventListener("change", (e) => { uiPrefs.mat = e.target.checked; saveUiPrefs(); applyUiPrefs(); });
+$("#setMat").addEventListener("change", (e) => {
+  uiPrefs.mat = e.target.checked;
+  saveUiPrefs();
+  applyUiPrefs();
+});
 const postSettings = (patch) => post("/api/settings", { settings: patch });
-$("#setWeather").addEventListener("change", (e) => postSettings({ weather_enabled: e.target.checked }));
-$("#setNews").addEventListener("change", (e) => postSettings({ news_enabled: e.target.checked }));
-$("#setClock24").addEventListener("change", (e) => postSettings({ clock_24h: e.target.checked }));
-$("#setDensity").addEventListener("change", (e) => postSettings({ ui_density: e.target.value }));
-$("#setAccent").addEventListener("change", (e) => postSettings({ accent: e.target.value }));
-$("#setOverlayIdle").addEventListener("change", (e) => postSettings({ overlay_idle_seconds: parseInt(e.target.value, 10) }));
-$("#setArtSource").addEventListener("change", (e) => postSettings({ art_source: e.target.value }));
-$("#setStudyCount").addEventListener("change", (e) => postSettings({ study_count: parseInt(e.target.value, 10) }));
-$("#setWxSave").addEventListener("click", () => postSettings({
-  weather_location: {
-    label: $("#setWxLabel").value.trim(),
-    latitude: parseFloat($("#setWxLat").value), longitude: parseFloat($("#setWxLon").value),
-  },
-}));
+$("#setWeather").addEventListener("change", (e) =>
+  postSettings({ weather_enabled: e.target.checked }),
+);
+$("#setNews").addEventListener("change", (e) =>
+  postSettings({ news_enabled: e.target.checked }),
+);
+$("#setClock24").addEventListener("change", (e) =>
+  postSettings({ clock_24h: e.target.checked }),
+);
+$("#setDensity").addEventListener("change", (e) =>
+  postSettings({ ui_density: e.target.value }),
+);
+$("#setAccent").addEventListener("change", (e) =>
+  postSettings({ accent: e.target.value }),
+);
+$("#setOverlayIdle").addEventListener("change", (e) =>
+  postSettings({ overlay_idle_seconds: parseInt(e.target.value, 10) }),
+);
+$("#setArtSource").addEventListener("change", (e) =>
+  postSettings({ art_source: e.target.value }),
+);
+$("#setStudyCount").addEventListener("change", (e) =>
+  postSettings({ study_count: parseInt(e.target.value, 10) }),
+);
+$("#setWxSave").addEventListener("click", () =>
+  postSettings({
+    weather_location: {
+      label: $("#setWxLabel").value.trim(),
+      latitude: parseFloat($("#setWxLat").value),
+      longitude: parseFloat($("#setWxLon").value),
+    },
+  }),
+);
 const FEED_PACKS = {
   tech: [
     { label: "Hacker News", url: "https://news.ycombinator.com/rss" },
@@ -382,59 +562,99 @@ const FEED_PACKS = {
 };
 function applyFeedPack(name) {
   const feeds = FEED_PACKS[name] || [];
-  $("#setNewsFeeds").value = feeds.map((f) => `${f.label} | ${f.url}`).join("\n");
+  $("#setNewsFeeds").value = feeds
+    .map((f) => `${f.label} | ${f.url}`)
+    .join("\n");
   postSettings({ news_feeds: feeds });
 }
 $("#setFeedsTech")?.addEventListener("click", () => applyFeedPack("tech"));
 $("#setFeedsWorld")?.addEventListener("click", () => applyFeedPack("world"));
 $("#setFeedsSave").addEventListener("click", () => {
-  const feeds = $("#setNewsFeeds").value.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
-    const [label, url] = l.split("|").map((x) => (x || "").trim());
-    return url ? { label: label || url, url } : { label: l, url: l };
-  }).filter((f) => /^https?:\/\//.test(f.url));
+  const feeds = $("#setNewsFeeds")
+    .value.split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => {
+      const [label, url] = l.split("|").map((x) => (x || "").trim());
+      return url ? { label: label || url, url } : { label: l, url: l };
+    })
+    .filter((f) => /^https?:\/\//.test(f.url));
   postSettings({ news_feeds: feeds });
 });
-document.querySelectorAll(".app-toggle").forEach((el) => {
-  el.addEventListener("change", () => postSettings({ apps_enabled: { [el.dataset.app]: el.checked } }));
+$$(".app-toggle").forEach((el) => {
+  el.addEventListener("change", () =>
+    postSettings({ apps_enabled: { [el.dataset.app]: el.checked } }),
+  );
 });
-const chatField = (sel, key) => $(sel)?.addEventListener("change", (e) => postSettings({ chat: { [key]: e.target.value } }));
+const chatField = (sel, key) =>
+  $(sel)?.addEventListener("change", (e) =>
+    postSettings({ chat: { [key]: e.target.value } }),
+  );
 chatField("#setTgToken", "telegram_bot_token");
 chatField("#setTgChat", "telegram_chat_id");
 chatField("#setDcWebhook", "discord_webhook_url");
 chatField("#setDcBotToken", "discord_bot_token");
 chatField("#setDcChannel", "discord_channel_id");
-const saveVoice = () => postSettings({ voice: {
-  whisper_base_url: $("#setWhisperUrl").value.trim(),
-  tts_base_url: $("#setTtsUrl").value.trim(),
-  tts_voice: $("#setTtsVoice").value.trim(),
-  ollama_base_url: $("#setOllamaUrl").value.trim(),
-  ollama_model: $("#setOllamaModel").value.trim(),
-  wake_word: $("#setWakeWord").value.trim(),
-} });
-for (const sel of ["#setWhisperUrl", "#setTtsUrl", "#setTtsVoice", "#setOllamaUrl", "#setOllamaModel", "#setWakeWord"]) {
+const saveVoice = () =>
+  postSettings({
+    voice: {
+      whisper_base_url: $("#setWhisperUrl").value.trim(),
+      tts_base_url: $("#setTtsUrl").value.trim(),
+      tts_voice: $("#setTtsVoice").value.trim(),
+      ollama_base_url: $("#setOllamaUrl").value.trim(),
+      ollama_model: $("#setOllamaModel").value.trim(),
+      wake_word: $("#setWakeWord").value.trim(),
+    },
+  });
+for (const sel of [
+  "#setWhisperUrl",
+  "#setTtsUrl",
+  "#setTtsVoice",
+  "#setOllamaUrl",
+  "#setOllamaModel",
+  "#setWakeWord",
+]) {
   $(sel)?.addEventListener("change", saveVoice);
 }
-const saveArtOnline = () => postSettings({ art_online: {
-  enabled: $("#setArtOnline").checked,
-  providers: [...document.querySelectorAll(".art-provider:checked")].map((e) => e.dataset.provider),
-  queries: {
-    wikimedia: $("#setArtQueryWiki").value.trim(),
-    wallhaven: $("#setArtQueryWall").value.trim(),
-    openverse: $("#setArtQueryOpenverse").value.trim(),
-    unsplash: $("#setArtQueryUnsplash").value.trim(),
-    pexels: $("#setArtQueryPexels").value.trim(),
-    pixabay: $("#setArtQueryPixabay").value.trim(),
-  },
-  api_keys: {
-    unsplash: $("#setUnsplashKey").value.trim(),
-    pexels: $("#setPexelsKey").value.trim(),
-    pixabay: $("#setPixabayKey").value.trim(),
-  },
-} });
-for (const sel of ["#setArtOnline", "#setArtQueryWiki", "#setArtQueryWall", "#setArtQueryOpenverse", "#setArtQueryUnsplash", "#setArtQueryPexels", "#setArtQueryPixabay", "#setUnsplashKey", "#setPexelsKey", "#setPixabayKey"]) {
+const saveArtOnline = () =>
+  postSettings({
+    art_online: {
+      enabled: $("#setArtOnline").checked,
+      providers: [...$$(".art-provider:checked")].map(
+        (e) => e.dataset.provider,
+      ),
+      queries: {
+        wikimedia: $("#setArtQueryWiki").value.trim(),
+        wallhaven: $("#setArtQueryWall").value.trim(),
+        openverse: $("#setArtQueryOpenverse").value.trim(),
+        unsplash: $("#setArtQueryUnsplash").value.trim(),
+        pexels: $("#setArtQueryPexels").value.trim(),
+        pixabay: $("#setArtQueryPixabay").value.trim(),
+      },
+      api_keys: {
+        unsplash: $("#setUnsplashKey").value.trim(),
+        pexels: $("#setPexelsKey").value.trim(),
+        pixabay: $("#setPixabayKey").value.trim(),
+      },
+    },
+  });
+for (const sel of [
+  "#setArtOnline",
+  "#setArtQueryWiki",
+  "#setArtQueryWall",
+  "#setArtQueryOpenverse",
+  "#setArtQueryUnsplash",
+  "#setArtQueryPexels",
+  "#setArtQueryPixabay",
+  "#setUnsplashKey",
+  "#setPexelsKey",
+  "#setPixabayKey",
+]) {
   $(sel)?.addEventListener("change", saveArtOnline);
 }
-document.querySelectorAll(".art-provider").forEach((el) => el.addEventListener("change", saveArtOnline));
+$$(".art-provider").forEach((el) =>
+  el.addEventListener("change", saveArtOnline),
+);
 $("#setNaturePack")?.addEventListener("click", () => {
   $("#setArtQueryWiki").value = "nature landscape";
   $("#setArtQueryWall").value = "nature landscape";
@@ -442,24 +662,41 @@ $("#setNaturePack")?.addEventListener("click", () => {
   $("#setArtQueryUnsplash").value = "nature landscape";
   $("#setArtQueryPexels").value = "nature landscape";
   $("#setArtQueryPixabay").value = "nature landscape";
-  const pack = ["unsplash", "pexels", "pixabay", "wikimedia", "wallhaven", "wallpaperaccess", "wallpaperscom"];
-  document.querySelectorAll(".art-provider").forEach((el) => { el.checked = pack.includes(el.dataset.provider); });
+  const pack = [
+    "unsplash",
+    "pexels",
+    "pixabay",
+    "wikimedia",
+    "wallhaven",
+    "wallpaperaccess",
+    "wallpaperscom",
+  ];
+  $$(".art-provider").forEach((el) => {
+    el.checked = pack.includes(el.dataset.provider);
+  });
   $("#setArtOnline").checked = true;
   $("#setArtSource").value = "online";
   saveArtOnline();
   postSettings({ art_source: "online" });
 });
-const saveTv = () => postSettings({ tv: {
-  enabled: $("#setTvEnabled").checked, ip: $("#setTvIp").value.trim(),
-  mac: $("#setTvMac").value.trim(), port: parseInt($("#setTvPort").value, 10) || 8001,
-  dim_pct: parseInt($("#setTvDim").value, 10) || 35,
-} });
+const saveTv = () =>
+  postSettings({
+    tv: {
+      enabled: $("#setTvEnabled").checked,
+      ip: $("#setTvIp").value.trim(),
+      mac: $("#setTvMac").value.trim(),
+      port: parseInt($("#setTvPort").value, 10) || 8001,
+      dim_pct: parseInt($("#setTvDim").value, 10) || 35,
+    },
+  });
 $("#setTvEnabled").addEventListener("change", saveTv);
 $("#setTvIp").addEventListener("change", saveTv);
 $("#setTvMac").addEventListener("change", saveTv);
 $("#setTvPort").addEventListener("change", saveTv);
 $("#setTvDim")?.addEventListener("change", saveTv);
-$("#setUpdateUrl").addEventListener("change", (e) => postSettings({ update: { manifest_url: e.target.value.trim() } }));
+$("#setUpdateUrl").addEventListener("change", (e) =>
+  postSettings({ update: { manifest_url: e.target.value.trim() } }),
+);
 $("#setUpdateCheck").addEventListener("click", async () => {
   $("#setUpdateStatus").textContent = "Checking…";
   await post("/api/update/check", {});
@@ -482,13 +719,20 @@ $("#idleSel").addEventListener("change", async (e) => {
   await post("/api/idle", { seconds: parseInt(e.target.value, 10) });
   renderProfile();
 });
-$("#matChk").addEventListener("change", (e) => { uiPrefs.mat = e.target.checked; saveUiPrefs(); applyUiPrefs(); });
+$("#matChk").addEventListener("change", (e) => {
+  uiPrefs.mat = e.target.checked;
+  saveUiPrefs();
+  applyUiPrefs();
+});
 $("#presenceBtn").addEventListener("click", () => setPresence(!presence));
 $("#nightBtn").addEventListener("click", async () => {
   await post("/api/night", { on: !(serverState?.manual_off === true) });
   poll();
 });
-$("#fsBtn").addEventListener("click", () => { if (document.fullscreenElement) document.exitFullscreen(); else stage.requestFullscreen?.(); });
+$("#fsBtn").addEventListener("click", () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else stage.requestFullscreen?.();
+});
 $("#tariffIn").addEventListener("input", renderProfile);
 $("#awakeIn").addEventListener("input", renderProfile);
 
@@ -497,12 +741,19 @@ $("#walkBtn").addEventListener("click", async () => {
   walking = true;
   const restoreIdle = parseInt($("#idleSel").value, 10);
   try {
-    await post("/api/event", { msg: "walk-away sequence started (server-side, idle forced to 5s)" });
+    await post("/api/event", {
+      msg: "walk-away sequence started (server-side, idle forced to 5s)",
+    });
     await post("/api/idle", { seconds: 5 });
-    await setPresence(true); await sleep(1500);
-    onTouch("demo-sequence"); await sleep(1500);
-    await sleep(6500); poll();
-    await setPresence(false); await sleep(6500); poll();
+    await setPresence(true);
+    await sleep(1500);
+    onTouch("demo-sequence");
+    await sleep(1500);
+    await sleep(6500);
+    poll();
+    await setPresence(false);
+    await sleep(6500);
+    poll();
     await post("/api/event", { msg: "walk-away sequence finished" });
   } finally {
     await post("/api/idle", { seconds: restoreIdle });
@@ -514,13 +765,17 @@ $("#walkBtn").addEventListener("click", async () => {
 function renderProfile() {
   const key = $("#profileSel").value || "radxa32";
   const p = PROFILES[key];
-  const awakeH = Math.min(24, Math.max(0, parseFloat($("#awakeIn").value) || 0));
+  const awakeH = Math.min(
+    24,
+    Math.max(0, parseFloat($("#awakeIn").value) || 0),
+  );
   const tariff = Math.max(0, parseFloat($("#tariffIn").value) || 0);
   const onW = p.panelW + p.hostW;
-  const kwhYr = ((onW * awakeH) + (p.sleepW * (24 - awakeH))) * 365 / 1000;
-  const kwh247 = onW * 8760 / 1000;
+  const kwhYr = ((onW * awakeH + p.sleepW * (24 - awakeH)) * 365) / 1000;
+  const kwh247 = (onW * 8760) / 1000;
   stage.style.aspectRatio = `${p.w} / ${p.h}`;
-  $("#profileLine").textContent = `${p.name} · ${p.w}×${p.h} · ${p.diag}in · ~${ppi(p)} ppi · ${p.note}`;
+  $("#profileLine").textContent =
+    `${p.name} · ${p.w}×${p.h} · ${p.diag}in · ~${ppi(p)} ppi · ${p.note}`;
   $("#powerOut").innerHTML =
     `Estimate at ${awakeH}h awake/day: <b>${onW}W on</b>, ${p.sleepW}W asleep → <b>${kwhYr.toFixed(0)} kWh/yr ≈ AUD $${(kwhYr * tariff).toFixed(0)}/yr</b> ` +
     `(at $${tariff}/kWh). Always-on would be ${kwh247.toFixed(0)} kWh/yr ≈ AUD $${(kwh247 * tariff).toFixed(0)}/yr. ` +
@@ -528,15 +783,20 @@ function renderProfile() {
 }
 
 // Art slideshow (interval is server-configured; restarted when it changes)
-let artTimer = null;
+let artTimer: any = null;
 let artIntervalSec = 8;
 function advanceArt() {
   if (!artItems.length) return;
-  const a = $("#artA"), b = $("#artB");
+  const a = $("#artA"),
+    b = $("#artB");
   artIdx = (artIdx + 1) % artItems.length;
-  const front = artFront ? a : b, back = artFront ? b : a;
+  const front = artFront ? a : b,
+    back = artFront ? b : a;
   back.src = artItems[artIdx].url;
-  const swap = () => { back.classList.add("show"); front.classList.remove("show"); };
+  const swap = () => {
+    back.classList.add("show");
+    front.classList.remove("show");
+  };
   back.onload = swap;
   setTimeout(swap, 800);
   artFront = !artFront;
@@ -552,22 +812,38 @@ async function initArt() {
       if (!r.ok) throw new Error(`artlist HTTP ${r.status}`);
       artItems = await r.json();
     } catch (e) {
-      console.warn("[initArt] artlist fetch failed (attempt %d): %o", attempt + 1, e);
-      try { post("/api/event", { msg: `artlist fetch failed (attempt ${attempt + 1}): ${String(e).slice(0, 120)}` }); } catch {}
+      console.warn(
+        "[initArt] artlist fetch failed (attempt %d): %o",
+        attempt + 1,
+        e,
+      );
+      try {
+        post("/api/event", {
+          msg: `artlist fetch failed (attempt ${attempt + 1}): ${String(e).slice(0, 120)}`,
+        });
+      } catch {}
       if (attempt < 2) await new Promise((r) => setTimeout(r, 1500));
     }
   }
   if (!artItems.length) artItems = [{ url: "/art/gen/1.svg" }];
-  $("#artA").src = artItems[0].url; $("#artA").classList.add("show");
+  $("#artA").src = artItems[0].url;
+  $("#artA").classList.add("show");
   restartArtTimer();
 }
 
 // News ticker (art overlay)
 function rotateNews() {
-  if (serverState?.settings?.news_enabled === false) { const b = $("#newsBox"); if (b) b.hidden = true; return; }
+  if (serverState?.settings?.news_enabled === false) {
+    const b = $("#newsBox");
+    if (b) b.hidden = true;
+    return;
+  }
   const items = serverState?.news || [];
   const box = $("#newsBox");
-  if (!items.length) { box.hidden = true; return; }
+  if (!items.length) {
+    box.hidden = true;
+    return;
+  }
   box.hidden = false;
   const titleEl = $("#newsTitle");
   titleEl.classList.add("fade");
@@ -584,30 +860,64 @@ function rotateNews() {
 function tick() {
   const now = new Date();
   const hourCycle = serverState?.settings?.clock_24h ? "h23" : undefined;
-  const hhmm = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle });
-  $("#artClock").textContent = hhmm; $("#offClock").textContent = hhmm;
-  $("#artDate").textContent = now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
-  $("#dashClock").textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle });
+  const hhmm = now.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle,
+  });
+  $("#artClock").textContent = hhmm;
+  $("#offClock").textContent = hhmm;
+  $("#artDate").textContent = now.toLocaleDateString([], {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
+  $("#dashClock").textContent = now.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle,
+  });
   if (serverState) {
-    const idleFor = Math.max(0, serverState.server_time - (serverState.last_touch || serverState.server_time));
-    $("#idleChip").textContent = `idle ${idleFor}s / ${serverState.idle_seconds}s → art`;
+    const idleFor = Math.max(
+      0,
+      serverState.server_time -
+        (serverState.last_touch || serverState.server_time),
+    );
+    $("#idleChip").textContent =
+      `idle ${idleFor}s / ${serverState.idle_seconds}s → art`;
     const w = serverState.weather;
     if (w && w.temp_c != null) {
       $("#weatherTemp").textContent = `${Math.round(w.temp_c)}°`;
       $("#weatherLabel").textContent = w.label || "";
-      $("#weatherHiLo").textContent = (w.max_c != null && w.min_c != null) ? `H ${Math.round(w.max_c)}° · L ${Math.round(w.min_c)}°` : "";
+      $("#weatherHiLo").textContent =
+        w.max_c != null && w.min_c != null
+          ? `H ${Math.round(w.max_c)}° · L ${Math.round(w.min_c)}°`
+          : "";
       $("#weatherPlace").textContent = w.place || "";
     }
   }
 }
 
-const ACCENTS = { green: "#7ee2a8", amber: "#ffd479", blue: "#79c7ff", pink: "#ff9ecb" };
+const ACCENTS = {
+  green: "#7ee2a8",
+  amber: "#ffd479",
+  blue: "#79c7ff",
+  pink: "#ff9ecb",
+};
 function applyServerSettings(s) {
   const st = s.settings;
   if (!st) return;
   const focused = document.activeElement;
-  const setVal = (sel, val) => { const el = $(sel); if (el && focused !== el && val !== undefined && val !== null) el.value = String(val); };
-  const setChk = (sel, val) => { const el = $(sel); if (el && focused !== el) el.checked = Boolean(val); };
+  const setVal = (sel, val) => {
+    const el = $(sel);
+    if (el && focused !== el && val !== undefined && val !== null)
+      el.value = String(val);
+  };
+  const setChk = (sel, val) => {
+    const el = $(sel);
+    if (el && focused !== el) el.checked = Boolean(val);
+  };
   setChk("#setWeather", st.weather_enabled);
   setChk("#setNews", st.news_enabled);
   setChk("#setClock24", st.clock_24h);
@@ -623,15 +933,29 @@ function applyServerSettings(s) {
   }
   const feedsEl = $("#setNewsFeeds");
   if (feedsEl && focused !== feedsEl && Array.isArray(st.news_feeds)) {
-    feedsEl.value = st.news_feeds.map((f) => `${f.label} | ${f.url}`).join("\n");
+    feedsEl.value = st.news_feeds
+      .map((f) => `${f.label} | ${f.url}`)
+      .join("\n");
   }
-  document.querySelectorAll(".app-toggle").forEach((el) => {
+  $$(".app-toggle").forEach((el) => {
     if (focused !== el) el.checked = Boolean(st.apps_enabled?.[el.dataset.app]);
   });
   if (st.chat) {
-    const tg = $("#setTgToken"); if (tg && focused !== tg) tg.placeholder = st.chat.telegram_configured ? "Telegram token configured ✓ (blank = keep)" : "Telegram bot token";
-    const dw = $("#setDcWebhook"); if (dw && focused !== dw) dw.placeholder = st.chat.discord_webhook_configured ? "Discord webhook configured ✓ (blank = keep)" : "Discord webhook URL (send-only)";
-    const db = $("#setDcBotToken"); if (db && focused !== db) db.placeholder = st.chat.discord_bot_configured ? "Discord bot token configured ✓ (blank = keep)" : "Discord bot token (read + send)";
+    const tg = $("#setTgToken");
+    if (tg && focused !== tg)
+      tg.placeholder = st.chat.telegram_configured
+        ? "Telegram token configured ✓ (blank = keep)"
+        : "Telegram bot token";
+    const dw = $("#setDcWebhook");
+    if (dw && focused !== dw)
+      dw.placeholder = st.chat.discord_webhook_configured
+        ? "Discord webhook configured ✓ (blank = keep)"
+        : "Discord webhook URL (send-only)";
+    const db = $("#setDcBotToken");
+    if (db && focused !== db)
+      db.placeholder = st.chat.discord_bot_configured
+        ? "Discord bot token configured ✓ (blank = keep)"
+        : "Discord bot token (read + send)";
     setVal("#setTgChat", st.chat.telegram_chat_id);
     setVal("#setDcChannel", st.chat.discord_channel_id);
   }
@@ -645,8 +969,11 @@ function applyServerSettings(s) {
   }
   if (st.art_online) {
     setChk("#setArtOnline", st.art_online.enabled);
-    document.querySelectorAll(".art-provider").forEach((el) => {
-      if (focused !== el) el.checked = Boolean(st.art_online.providers?.includes(el.dataset.provider));
+    $$(".art-provider").forEach((el) => {
+      if (focused !== el)
+        el.checked = Boolean(
+          st.art_online.providers?.includes(el.dataset.provider),
+        );
     });
     setVal("#setArtQueryWiki", st.art_online.queries?.wikimedia);
     setVal("#setArtQueryWall", st.art_online.queries?.wallhaven);
@@ -654,74 +981,150 @@ function applyServerSettings(s) {
     setVal("#setArtQueryUnsplash", st.art_online.queries?.unsplash);
     setVal("#setArtQueryPexels", st.art_online.queries?.pexels);
     setVal("#setArtQueryPixabay", st.art_online.queries?.pixabay);
-    const keyPh = (sel, configured, label) => { const el = $(sel); if (el && focused !== el) el.placeholder = configured ? `${label} configured ✓ (blank = keep)` : label; };
-    keyPh("#setUnsplashKey", st.art_online.api_keys_configured?.unsplash, "Unsplash access key (optional)");
-    keyPh("#setPexelsKey", st.art_online.api_keys_configured?.pexels, "Pexels API key (optional)");
-    keyPh("#setPixabayKey", st.art_online.api_keys_configured?.pixabay, "Pixabay API key (optional)");
+    const keyPh = (sel, configured, label) => {
+      const el = $(sel);
+      if (el && focused !== el)
+        el.placeholder = configured
+          ? `${label} configured ✓ (blank = keep)`
+          : label;
+    };
+    keyPh(
+      "#setUnsplashKey",
+      st.art_online.api_keys_configured?.unsplash,
+      "Unsplash access key (optional)",
+    );
+    keyPh(
+      "#setPexelsKey",
+      st.art_online.api_keys_configured?.pexels,
+      "Pexels API key (optional)",
+    );
+    keyPh(
+      "#setPixabayKey",
+      st.art_online.api_keys_configured?.pixabay,
+      "Pixabay API key (optional)",
+    );
   }
   if (st.tv) {
     setChk("#setTvEnabled", st.tv.enabled);
-    setVal("#setTvIp", st.tv.ip); setVal("#setTvMac", st.tv.mac); setVal("#setTvPort", st.tv.port); setVal("#setTvDim", st.tv.dim_pct);
+    setVal("#setTvIp", st.tv.ip);
+    setVal("#setTvMac", st.tv.mac);
+    setVal("#setTvPort", st.tv.port);
+    setVal("#setTvDim", st.tv.dim_pct);
   }
   if (st.update) setVal("#setUpdateUrl", st.update.manifest_url);
   // Visual application.
-  document.querySelector("#stage")?.style.setProperty("--accent", ACCENTS[st.accent] || ACCENTS.green);
+  document
+    .querySelector<HTMLElement>("#stage")
+    ?.style.setProperty("--accent", ACCENTS[st.accent] || ACCENTS.green);
   document.body.classList.toggle("compact", st.ui_density === "compact");
   const wx = $("#artWeatherBox");
   if (wx) wx.style.display = st.weather_enabled === false ? "none" : "";
   const pct = s.display_brightness_pct ?? 100;
   const stageEl = $("#stage");
-  if (stageEl) stageEl.style.filter = (!window.__hwDim && pct < 100) ? `brightness(${pct / 100})` : "";
+  if (stageEl)
+    stageEl.style.filter =
+      !(window as any).__hwDim && pct < 100 ? `brightness(${pct / 100})` : "";
   // Update banner + settings status.
   const upd = s.update || {};
   const banner = $("#updateBanner");
-  const dismissed = (() => { try { return localStorage.getItem("wallportal-update-dismissed"); } catch { return null; } })();
+  const dismissed = (() => {
+    try {
+      return localStorage.getItem("wallportal-update-dismissed");
+    } catch {
+      return null;
+    }
+  })();
   if (banner) {
-    if (upd.available && upd.latest?.version && dismissed !== upd.latest.version) {
-      $("#updateText").textContent = `Update available: v${upd.latest.version}${upd.latest.notes ? " — " + upd.latest.notes : ""}`;
+    if (
+      upd.available &&
+      upd.latest?.version &&
+      dismissed !== upd.latest.version
+    ) {
+      $("#updateText").textContent =
+        `Update available: v${upd.latest.version}${upd.latest.notes ? " — " + upd.latest.notes : ""}`;
       banner.hidden = false;
     } else banner.hidden = true;
   }
   const ust = $("#setUpdateStatus");
   if (ust && focused !== ust) {
-    ust.textContent = !upd.configured ? "No update source configured"
-      : upd.available ? `v${upd.latest.version} available`
-      : upd.error ? `check failed: ${upd.error}`
-      : upd.checked_at ? "Up to date ✓" : "—";
+    ust.textContent = !upd.configured
+      ? "No update source configured"
+      : upd.available
+        ? `v${upd.latest.version} available`
+        : upd.error
+          ? `check failed: ${upd.error}`
+          : upd.checked_at
+            ? "Up to date ✓"
+            : "—";
   }
 }
 $("#updateLaterBtn")?.addEventListener("click", () => {
-  try { localStorage.setItem("wallportal-update-dismissed", serverState?.update?.latest?.version || ""); } catch {}
-  const b = $("#updateBanner"); if (b) b.hidden = true;
+  try {
+    localStorage.setItem(
+      "wallportal-update-dismissed",
+      serverState?.update?.latest?.version || "",
+    );
+  } catch {}
+  const b = $("#updateBanner");
+  if (b) b.hidden = true;
 });
 $("#updateNowBtn")?.addEventListener("click", async () => {
   const t = $("#updateText");
   if (t) t.textContent = "Updating…";
   const r = await post("/api/update/apply", {});
-  if (t) t.textContent = r?.ok ? "Updated — restarting…" : `Update failed: ${r?.error || "see portal log"}`;
+  if (t)
+    t.textContent = r?.ok
+      ? "Updated — restarting…"
+      : `Update failed: ${r?.error || "see portal log"}`;
   if (r?.ok) setTimeout(() => location.reload(), 3000);
 });
 
 async function poll() {
-  try { serverState = await (await fetch("/api/state")).json(); } catch { return; }
-  if (serverState.mode && serverState.mode !== serverMode) serverMode = serverState.mode;
+  try {
+    serverState = await (await fetch("/api/state")).json();
+  } catch {
+    return;
+  }
+  if (serverState.mode && serverState.mode !== serverMode)
+    serverMode = serverState.mode;
   renderView();
-  if (typeof serverState.presence === "boolean" && serverState.presence !== presence) applyPresenceUI(serverState.presence);
-  const nightTxt = serverState.manual_off ? "Night: tap to wake" : "Night: panel off";
+  if (
+    typeof serverState.presence === "boolean" &&
+    serverState.presence !== presence
+  )
+    applyPresenceUI(serverState.presence);
+  const nightTxt = serverState.manual_off
+    ? "Night: tap to wake"
+    : "Night: panel off";
   $("#nightBtn").textContent = nightTxt;
   const idleSel = $("#idleSel");
-  if (serverState.idle_seconds && String(serverState.idle_seconds) !== idleSel.value && !walking) {
-    const opt = [...idleSel.options].some((o) => o.value === String(serverState.idle_seconds));
-    if (opt) { idleSel.value = String(serverState.idle_seconds); $("#setIdle").value = String(serverState.idle_seconds); }
+  if (
+    serverState.idle_seconds &&
+    String(serverState.idle_seconds) !== idleSel.value &&
+    !walking
+  ) {
+    const opt = [...idleSel.options].some(
+      (o) => o.value === String(serverState.idle_seconds),
+    );
+    if (opt) {
+      idleSel.value = String(serverState.idle_seconds);
+      $("#setIdle").value = String(serverState.idle_seconds);
+    }
   } else if (serverState.idle_seconds) {
-    const sopt = [...$("#setIdle").options].some((o) => o.value === String(serverState.idle_seconds));
+    const sopt = [...$("#setIdle").options].some(
+      (o) => o.value === String(serverState.idle_seconds),
+    );
     if (sopt) $("#setIdle").value = String(serverState.idle_seconds);
   }
-  if (serverState.art_interval_seconds && serverState.art_interval_seconds !== artIntervalSec) {
+  if (
+    serverState.art_interval_seconds &&
+    serverState.art_interval_seconds !== artIntervalSec
+  ) {
     artIntervalSec = serverState.art_interval_seconds;
     restartArtTimer();
     const sel = $("#setArtInterval");
-    if (sel && [...sel.options].some((o) => o.value === String(artIntervalSec))) sel.value = String(artIntervalSec);
+    if (sel && [...sel.options].some((o) => o.value === String(artIntervalSec)))
+      sel.value = String(artIntervalSec);
   }
   updateTiles(serverState);
   updateQuickLights(serverState);
@@ -730,19 +1133,48 @@ async function poll() {
   if (!$("#controlSheet")?.hidden) renderControlSheet(serverState);
   if (!$("#notifSheet")?.hidden) renderNotifications(serverState);
   if (route() === "app-chat" && Date.now() - lastChatLoad > 8000) loadChat();
-  if (serverState.news?.length && $("#newsTitle").textContent === "—") rotateNews();
+  if (serverState.news?.length && $("#newsTitle").textContent === "—")
+    rotateNews();
   if (route() === "status") renderStatus(serverState);
-  if (serverState.events) $("#log").innerHTML = serverState.events.map((e) => `<li>${e.replace(/</g, "&lt;")}</li>`).join("");
+  if (serverState.events)
+    $("#log").innerHTML = serverState.events
+      .map((e) => `<li>${e.replace(/</g, "&lt;")}</li>`)
+      .join("");
 }
 
 // ------------------------------------------------------------- mini apps
 const APPS = [
-  { id: "notes", name: "Notes", icon: "note", desc: "Scratch pad with on-screen keyboard" },
-  { id: "japanese", name: "Japanese", icon: "book", desc: "Daily kanji + kana study" },
-  { id: "voice", name: "Voice", icon: "mic", desc: "Push-to-talk assistant (Whisper + Kokoro + decision model)" },
+  {
+    id: "notes",
+    name: "Notes",
+    icon: "note",
+    desc: "Scratch pad with on-screen keyboard",
+  },
+  {
+    id: "japanese",
+    name: "Japanese",
+    icon: "book",
+    desc: "Daily kanji + kana study",
+  },
+  {
+    id: "voice",
+    name: "Voice",
+    icon: "mic",
+    desc: "Push-to-talk assistant (Whisper + Kokoro + decision model)",
+  },
   { id: "maps", name: "Maps", icon: "pin", desc: "Google Maps, large-screen" },
-  { id: "chat", name: "Chat", icon: "chat", desc: "Telegram / Discord updates" },
-  { id: "ai", name: "AI search", icon: "sparkles", desc: "Ask AI in a popup window" },
+  {
+    id: "chat",
+    name: "Chat",
+    icon: "chat",
+    desc: "Telegram / Discord updates",
+  },
+  {
+    id: "ai",
+    name: "AI search",
+    icon: "sparkles",
+    desc: "Ask AI in a popup window",
+  },
 ];
 let appsSig = "";
 function renderApps(s) {
@@ -757,18 +1189,26 @@ function renderApps(s) {
     const enabled = Boolean(en[app.id]);
     const el = document.createElement(enabled ? "button" : "div");
     el.className = "app-card" + (enabled ? "" : " disabled");
-    if (enabled) el.type = "button";
+    if (enabled) (el as HTMLButtonElement).type = "button";
     el.innerHTML = `${iconSvg(app.icon)}<span class="app-name">${app.name}</span><span class="app-desc">${enabled ? app.desc : "Disabled — enable in Settings"}</span>`;
-    if (enabled) el.addEventListener("click", () => { location.hash = `#/app-${app.id}`; renderView(); });
+    if (enabled)
+      el.addEventListener("click", () => {
+        location.hash = `#/app-${app.id}`;
+        renderView();
+      });
     grid.appendChild(el);
   }
 }
 
 // --- Notes (server-persisted)
-let notesCache = [];
+let notesCache: any[] = [];
 let currentNoteId = null;
 async function loadNotes() {
-  try { notesCache = await (await fetch("/api/notes")).json(); } catch { notesCache = []; }
+  try {
+    notesCache = await (await fetch("/api/notes")).json();
+  } catch {
+    notesCache = [];
+  }
   renderNotesList();
 }
 function renderNotesList() {
@@ -791,16 +1231,21 @@ function renderNotesList() {
 }
 $("#noteNew")?.addEventListener("click", () => {
   currentNoteId = null;
-  $("#noteTitle").value = ""; $("#noteBody").value = "";
+  $("#noteTitle").value = "";
+  $("#noteBody").value = "";
   renderNotesList();
 });
 $("#noteSave")?.addEventListener("click", async () => {
   const r = await post("/api/notes", {
-    id: currentNoteId, title: $("#noteTitle").value.trim() || "Untitled", body: $("#noteBody").value,
+    id: currentNoteId,
+    title: $("#noteTitle").value.trim() || "Untitled",
+    body: $("#noteBody").value,
   });
   if (r?.notes) {
     notesCache = r.notes;
-    const saved = notesCache.find((n) => n.title === $("#noteTitle").value.trim());
+    const saved = notesCache.find(
+      (n) => n.title === $("#noteTitle").value.trim(),
+    );
     if (saved) currentNoteId = saved.id;
     renderNotesList();
   }
@@ -810,47 +1255,104 @@ $("#noteDelete")?.addEventListener("click", async () => {
   const r = await post("/api/notes/delete", { id: currentNoteId });
   if (r?.notes) notesCache = r.notes;
   currentNoteId = null;
-  $("#noteTitle").value = ""; $("#noteBody").value = "";
+  $("#noteTitle").value = "";
+  $("#noteBody").value = "";
   renderNotesList();
 });
 
 // --- Japanese study (kana chart + daily kanji, seeded by date)
-const HIRAGANA = "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん";
-const KATAKANA = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン";
-const ROMAJI = "a i u e o|ka ki ku ke ko|sa shi su se so|ta chi tsu te to|na ni nu ne no|ha hi fu he ho|ma mi mu me mo|ya yu yo|ra ri ru re ro|wa wo n"
-  .split("|").flatMap((s) => s.trim().split(/\s+/));
+const HIRAGANA =
+  "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん";
+const KATAKANA =
+  "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン";
+const ROMAJI =
+  "a i u e o|ka ki ku ke ko|sa shi su se so|ta chi tsu te to|na ni nu ne no|ha hi fu he ho|ma mi mu me mo|ya yu yo|ra ri ru re ro|wa wo n"
+    .split("|")
+    .flatMap((s) => s.trim().split(/\s+/));
 const KANJI = [
-  ["日", "ニチ / び", "sun · day"], ["月", "ゲツ / つき", "moon · month"], ["火", "カ / ひ", "fire"],
-  ["水", "スイ / みず", "water"], ["木", "モク / き", "tree"], ["金", "キン / かね", "gold · money"],
-  ["土", "ド / つち", "earth"], ["山", "サン / やま", "mountain"], ["川", "セン / かわ", "river"],
-  ["田", "デン / た", "rice field"], ["天", "テン / あめ", "heaven · sky"], ["雨", "ウ / あめ", "rain"],
-  ["電", "デン", "electric"], ["車", "シャ / くるま", "car · vehicle"], ["学", "ガク / まなぶ", "learn"],
-  ["校", "コウ", "school"], ["先", "セン", "before · ahead"], ["生", "セイ / いきる", "life · birth"],
-  ["友", "ユウ / とも", "friend"], ["人", "ジン / ひと", "person"], ["語", "ゴ / かたる", "language"],
-  ["年", "ネン / とし", "year"], ["話", "ワ / はなす", "talk · story"], ["読", "ドク / よむ", "read"],
-  ["聞", "ブン / きく", "listen · hear"], ["見", "ケン / みる", "see"], ["行", "コウ / いく・ゆく", "go"],
-  ["来", "ライ / くる", "come"], ["帰", "キ / かえる", "return home"], ["食", "ショク / たべる", "eat · food"],
-  ["飲", "イン / のむ", "drink"], ["買", "バイ / かう", "buy"], ["売", "バイ / うる", "sell"],
-  ["作", "サク / つくる", "make"], ["会", "カイ / あう", "meet"], ["思", "シ / おもう", "think"],
-  ["考", "コウ / かんがえる", "consider"], ["書", "ショ / かく", "write"], ["字", "ジ", "character"],
-  ["勉", "ベン", "effort · study"], ["強", "キョウ / つよい", "strong"], ["新", "シン / あたらしい", "new"],
-  ["古", "コ / ふるい", "old"], ["高", "コウ / たかい", "tall · expensive"], ["安", "アン / やすい", "cheap · safe"],
-  ["明", "メイ / あかるい", "bright · clear"], ["暗", "アン / くらい", "dark"], ["朝", "チョウ / あさ", "morning"],
-  ["夜", "ヤ / よる・よ", "night"], ["今", "コン / いま", "now"], ["何", "カ / なに", "what"],
+  ["日", "ニチ / び", "sun · day"],
+  ["月", "ゲツ / つき", "moon · month"],
+  ["火", "カ / ひ", "fire"],
+  ["水", "スイ / みず", "water"],
+  ["木", "モク / き", "tree"],
+  ["金", "キン / かね", "gold · money"],
+  ["土", "ド / つち", "earth"],
+  ["山", "サン / やま", "mountain"],
+  ["川", "セン / かわ", "river"],
+  ["田", "デン / た", "rice field"],
+  ["天", "テン / あめ", "heaven · sky"],
+  ["雨", "ウ / あめ", "rain"],
+  ["電", "デン", "electric"],
+  ["車", "シャ / くるま", "car · vehicle"],
+  ["学", "ガク / まなぶ", "learn"],
+  ["校", "コウ", "school"],
+  ["先", "セン", "before · ahead"],
+  ["生", "セイ / いきる", "life · birth"],
+  ["友", "ユウ / とも", "friend"],
+  ["人", "ジン / ひと", "person"],
+  ["語", "ゴ / かたる", "language"],
+  ["年", "ネン / とし", "year"],
+  ["話", "ワ / はなす", "talk · story"],
+  ["読", "ドク / よむ", "read"],
+  ["聞", "ブン / きく", "listen · hear"],
+  ["見", "ケン / みる", "see"],
+  ["行", "コウ / いく・ゆく", "go"],
+  ["来", "ライ / くる", "come"],
+  ["帰", "キ / かえる", "return home"],
+  ["食", "ショク / たべる", "eat · food"],
+  ["飲", "イン / のむ", "drink"],
+  ["買", "バイ / かう", "buy"],
+  ["売", "バイ / うる", "sell"],
+  ["作", "サク / つくる", "make"],
+  ["会", "カイ / あう", "meet"],
+  ["思", "シ / おもう", "think"],
+  ["考", "コウ / かんがえる", "consider"],
+  ["書", "ショ / かく", "write"],
+  ["字", "ジ", "character"],
+  ["勉", "ベン", "effort · study"],
+  ["強", "キョウ / つよい", "strong"],
+  ["新", "シン / あたらしい", "new"],
+  ["古", "コ / ふるい", "old"],
+  ["高", "コウ / たかい", "tall · expensive"],
+  ["安", "アン / やすい", "cheap · safe"],
+  ["明", "メイ / あかるい", "bright · clear"],
+  ["暗", "アン / くらい", "dark"],
+  ["朝", "チョウ / あさ", "morning"],
+  ["夜", "ヤ / よる・よ", "night"],
+  ["今", "コン / いま", "now"],
+  ["何", "カ / なに", "what"],
 ];
 function rng32(seed) {
   let a = seed >>> 0;
-  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
-function dailySeed() { const d = new Date(); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); }
+function dailySeed() {
+  const d = new Date();
+  return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+}
 function pickDaily(arr, count, offset) {
   const rng = rng32(dailySeed() + offset);
   const copy = [...arr];
-  for (let i = copy.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [copy[i], copy[j]] = [copy[j], copy[i]]; }
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
   return copy.slice(0, count);
 }
 let jpChartType = "hira";
-function jpProgress() { try { return JSON.parse(localStorage.getItem("jp-progress") || "{}"); } catch { return {}; } }
+function jpProgress() {
+  try {
+    return JSON.parse(localStorage.getItem("jp-progress") || "{}");
+  } catch {
+    return {};
+  }
+}
 function renderJapanese() {
   const count = serverState?.settings?.study_count || 3;
   // Kanji cards
@@ -862,7 +1364,9 @@ function renderJapanese() {
       const card = document.createElement("div");
       card.className = "jp-card";
       card.dataset.kanji = c;
-      const mark = prog[c] ? `<div class="jp-mean">${prog[c] === "known" ? "✓ got it" : "still learning"}</div>` : "";
+      const mark = prog[c]
+        ? `<div class="jp-mean">${prog[c] === "known" ? "✓ got it" : "still learning"}</div>`
+        : "";
       card.innerHTML = `<div class="jp-card-inner">
         <div class="jp-face jp-front"><span class="jp-char">${c}</span><span class="jp-mean">tap to reveal</span>${mark}</div>
         <div class="jp-face jp-back"><span class="jp-char" style="font-size:40px">${c}</span><span class="jp-read">${read}</span><span class="jp-mean">${mean}</span>
@@ -874,7 +1378,8 @@ function renderJapanese() {
   const today = $("#jpKanaToday");
   if (today) {
     today.innerHTML = "";
-    const h = pickDaily([...HIRAGANA], 5, 101), k = pickDaily([...KATAKANA], 5, 202);
+    const h = pickDaily([...HIRAGANA], 5, 101),
+      k = pickDaily([...KATAKANA], 5, 202);
     for (const ch of [...h, ...k]) {
       const idx = (jpChartType === "hira" ? HIRAGANA : KATAKANA).indexOf(ch);
       const globalIdx = [...HIRAGANA, ...KATAKANA].indexOf(ch);
@@ -899,7 +1404,8 @@ function renderJpChart() {
     b.className = "kana-cell";
     b.textContent = ch;
     b.addEventListener("click", () => {
-      $("#jpDetail").innerHTML = `<span class="jp-char" style="font-size:44px">${ch}</span>
+      $("#jpDetail").innerHTML =
+        `<span class="jp-char" style="font-size:44px">${ch}</span>
         <div class="jp-read">${ROMAJI[i] || ""}</div>
         <div class="jp-mean">${jpChartType === "hira" ? "Hiragana" : "Katakana"} · tap another character</div>`;
     });
@@ -908,8 +1414,14 @@ function renderJpChart() {
   $("#jpChartH")?.classList.toggle("active", jpChartType === "hira");
   $("#jpChartK")?.classList.toggle("active", jpChartType === "kata");
 }
-$("#jpChartH")?.addEventListener("click", () => { jpChartType = "hira"; renderJpChart(); });
-$("#jpChartK")?.addEventListener("click", () => { jpChartType = "kata"; renderJpChart(); });
+$("#jpChartH")?.addEventListener("click", () => {
+  jpChartType = "hira";
+  renderJpChart();
+});
+$("#jpChartK")?.addEventListener("click", () => {
+  jpChartType = "kata";
+  renderJpChart();
+});
 $("#jpKanjiCards")?.addEventListener("click", (e) => {
   const markBtn = e.target.closest("[data-jp-mark]");
   const card = e.target.closest(".jp-card");
@@ -918,7 +1430,9 @@ $("#jpKanjiCards")?.addEventListener("click", (e) => {
     e.stopPropagation();
     const prog = jpProgress();
     prog[card.dataset.kanji] = markBtn.dataset.jpMark;
-    try { localStorage.setItem("jp-progress", JSON.stringify(prog)); } catch {}
+    try {
+      localStorage.setItem("jp-progress", JSON.stringify(prog));
+    } catch {}
     renderJapanese();
     return;
   }
@@ -928,69 +1442,119 @@ $("#jpKanjiCards")?.addEventListener("click", (e) => {
 // --- Maps (embed) + AI search (popup window; Electron keeps the login session)
 function searchMaps(q) {
   const frame = $("#mapsFrame");
-  if (frame && q) frame.src = `https://www.google.com/maps?q=${encodeURIComponent(q)}&output=embed`;
+  if (frame && q)
+    frame.src = `https://www.google.com/maps?q=${encodeURIComponent(q)}&output=embed`;
 }
-$("#mapSearch")?.addEventListener("click", () => searchMaps($("#mapQ").value.trim()));
-$("#mapQ")?.addEventListener("keydown", (e) => { if (e.key === "Enter") searchMaps(e.target.value.trim()); });
-document.querySelectorAll("[data-mapq]").forEach((b) => b.addEventListener("click", () => {
-  $("#mapQ").value = b.dataset.mapq;
-  searchMaps(b.dataset.mapq);
-}));
+$("#mapSearch")?.addEventListener("click", () =>
+  searchMaps($("#mapQ").value.trim()),
+);
+$("#mapQ")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") searchMaps(e.target.value.trim());
+});
+$$("[data-mapq]").forEach((b) =>
+  b.addEventListener("click", () => {
+    $("#mapQ").value = b.dataset.mapq;
+    searchMaps(b.dataset.mapq);
+  }),
+);
 const AI_URLS = {
-  perplexity: (q) => `https://www.perplexity.ai/search?q=${encodeURIComponent(q)}`,
+  perplexity: (q) =>
+    `https://www.perplexity.ai/search?q=${encodeURIComponent(q)}`,
   chatgpt: (q) => `https://chatgpt.com/?q=${encodeURIComponent(q)}`,
   claude: (q) => `https://claude.ai/new?q=${encodeURIComponent(q)}`,
   maps: (q) => `https://www.google.com/maps?q=${encodeURIComponent(q)}`,
 };
-document.querySelectorAll("[data-ai]").forEach((b) => b.addEventListener("click", () => {
-  const q = $("#aiQ").value.trim() || "hello";
-  const url = AI_URLS[b.dataset.ai]?.(q);
-  if (!url) return;
-  try {
-    if (window.kioskAPI?.openWindow) window.kioskAPI.openWindow(url);
-    else window.open(url, "_blank", "noopener,noreferrer");
-  } catch { window.open(url, "_blank", "noopener,noreferrer"); }
-}));
+$$("[data-ai]").forEach((b) =>
+  b.addEventListener("click", () => {
+    const q = $("#aiQ").value.trim() || "hello";
+    const url = AI_URLS[b.dataset.ai]?.(q);
+    if (!url) return;
+    try {
+      if ((window as any).kioskAPI?.openWindow)
+        (window as any).kioskAPI.openWindow(url);
+      else window.open(url, "_blank", "noopener,noreferrer");
+    } catch {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  }),
+);
 
 // --- Chat (Telegram / Discord via portal server endpoints)
 let chatSource = "telegram";
 let lastChatLoad = 0;
-const escapeHtml = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const escapeHtml = (s) =>
+  String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 async function loadChat() {
   lastChatLoad = Date.now();
-  const box = $("#chatMessages"), status = $("#chatStatus");
+  const box = $("#chatMessages"),
+    status = $("#chatStatus");
   if (!box) return;
   try {
     const r = await (await fetch(`/api/chat/${chatSource}`)).json();
-    status.textContent = r.error ? `⚠ ${r.error}` : r.send_only ? "Webhook: send-only (no read history)" : "Connected — updating…";
-    box.innerHTML = (r.messages || []).map((m) =>
-      `<div class="chat-msg"><span class="chat-from">${escapeHtml(m.from)}</span><div class="chat-text">${escapeHtml(m.text)}</div></div>`).join("")
-      || `<div class="muted">No messages yet.</div>`;
+    status.textContent = r.error
+      ? `⚠ ${r.error}`
+      : r.send_only
+        ? "Webhook: send-only (no read history)"
+        : "Connected — updating…";
+    box.innerHTML =
+      (r.messages || [])
+        .map(
+          (m) =>
+            `<div class="chat-msg"><span class="chat-from">${escapeHtml(m.from)}</span><div class="chat-text">${escapeHtml(m.text)}</div></div>`,
+        )
+        .join("") || `<div class="muted">No messages yet.</div>`;
     box.scrollTop = box.scrollHeight;
   } catch (e) {
     status.textContent = `Chat load failed: ${e}`;
   }
-  document.querySelectorAll("[data-chat-tab]").forEach((b) => b.classList.toggle("active", b.dataset.chatTab === chatSource));
+  $$("[data-chat-tab]").forEach((b) =>
+    b.classList.toggle("active", b.dataset.chatTab === chatSource),
+  );
 }
 async function sendChat() {
   const input = $("#chatInput");
   const text = input.value.trim();
   if (!text) return;
   const r = await post(`/api/chat/${chatSource}`, { text });
-  if (r?.ok) { input.value = ""; setTimeout(loadChat, 900); }
-  else if (r?.error) { const st = $("#chatStatus"); if (st) st.textContent = `⚠ ${r.error}`; }
+  if (r?.ok) {
+    input.value = "";
+    setTimeout(loadChat, 900);
+  } else if (r?.error) {
+    const st = $("#chatStatus");
+    if (st) st.textContent = `⚠ ${r.error}`;
+  }
 }
-document.querySelectorAll("[data-chat-tab]").forEach((b) => b.addEventListener("click", () => { chatSource = b.dataset.chatTab; loadChat(); }));
+$$("[data-chat-tab]").forEach((b) =>
+  b.addEventListener("click", () => {
+    chatSource = b.dataset.chatTab;
+    loadChat();
+  }),
+);
 $("#chatSend")?.addEventListener("click", sendChat);
-$("#chatInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") sendChat(); });
+$("#chatInput")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") sendChat();
+});
 
 // --- Voice assistant (push-to-talk): mic -> Whisper (NAS) -> deterministic/Ollama intent -> Kokoro TTS
-let voiceRecorder = null, voiceStream = null, voiceChunks = [], voiceRecording = false;
-function setVoiceStatus(t) { const el = $("#voiceStatus"); if (el) el.textContent = t; }
+let voiceRecorder: any = null,
+  voiceStream: any = null,
+  voiceChunks: any[] = [],
+  voiceRecording = false;
+function setVoiceStatus(t) {
+  const el = $("#voiceStatus");
+  if (el) el.textContent = t;
+}
 async function speakReply(text) {
   if (!text) return;
   try {
-    const res = await fetch("/api/voice/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+    const res = await fetch("/api/voice/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
     if (res.ok && (res.headers.get("content-type") || "").includes("audio")) {
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -999,8 +1563,13 @@ async function speakReply(text) {
       await a.play();
       return;
     }
-  } catch { /* fall through to browser TTS */ }
-  try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(text)); } catch {}
+  } catch {
+    /* fall through to browser TTS */
+  }
+  try {
+    speechSynthesis.cancel();
+    speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+  } catch {}
 }
 async function runVoiceText(text) {
   const t = String(text || "").trim();
@@ -1010,32 +1579,49 @@ async function runVoiceText(text) {
   const r = await post("/api/voice/chat", { text: t });
   const reply = r?.reply || "I didn't manage that.";
   $("#voiceReplyText").textContent = reply;
-  setVoiceStatus(r?.source ? `via ${r.source}${r.executed ? " · acted" : ""}` : "");
+  setVoiceStatus(
+    r?.source ? `via ${r.source}${r.executed ? " · acted" : ""}` : "",
+  );
   poll();
   await speakReply(reply);
 }
 async function processVoiceAudio() {
   setVoiceStatus("Transcribing…");
-  const blob = new Blob(voiceChunks, { type: voiceRecorder?.mimeType || "audio/webm" });
+  const blob = new Blob(voiceChunks, {
+    type: voiceRecorder?.mimeType || "audio/webm",
+  });
   voiceChunks = [];
-  if (!blob.size) { setVoiceStatus("No audio captured — tap again and speak after the prompt."); return; }
+  if (!blob.size) {
+    setVoiceStatus("No audio captured — tap again and speak after the prompt.");
+    return;
+  }
   try {
     const fd = new FormData();
     fd.append("file", blob, "audio.webm");
-    const r = await (await fetch("/api/voice/transcribe", { method: "POST", body: fd })).json();
+    const r = await (
+      await fetch("/api/voice/transcribe", { method: "POST", body: fd })
+    ).json();
     if (!r.ok || !r.text) {
-      setVoiceStatus(r.error ? `Transcription unavailable: ${r.error}` : "Couldn't hear that — try again closer to the mic.");
+      setVoiceStatus(
+        r.error
+          ? `Transcription unavailable: ${r.error}`
+          : "Couldn't hear that — try again closer to the mic.",
+      );
       return;
     }
     await runVoiceText(r.text);
   } catch (e) {
-    setVoiceStatus(`Transcription failed: ${e} (is Whisper configured in Settings → Voice?)`);
+    setVoiceStatus(
+      `Transcription failed: ${e} (is Whisper configured in Settings → Voice?)`,
+    );
   }
 }
 async function toggleVoice() {
   const btn = $("#voiceBtn");
   if (voiceRecording) {
-    try { voiceRecorder?.stop(); } catch {}
+    try {
+      voiceRecorder?.stop();
+    } catch {}
     voiceStream?.getTracks().forEach((t) => t.stop());
     voiceRecording = false;
     btn?.classList.remove("recording");
@@ -1044,22 +1630,34 @@ async function toggleVoice() {
   }
   try {
     voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  } catch (e) {
-    setVoiceStatus(`Microphone unavailable: ${e?.name || e} — allow mic permission (Electron prompts once; check OS privacy settings).`);
+  } catch (e: any) {
+    setVoiceStatus(
+      `Microphone unavailable: ${e?.name || e} — allow mic permission (Electron prompts once; check OS privacy settings).`,
+    );
     return;
   }
   voiceChunks = [];
   voiceRecorder = new MediaRecorder(voiceStream);
-  voiceRecorder.ondataavailable = (e) => { if (e.data?.size) voiceChunks.push(e.data); };
-  voiceRecorder.onstop = () => { void processVoiceAudio(); };
+  voiceRecorder.ondataavailable = (e) => {
+    if (e.data?.size) voiceChunks.push(e.data);
+  };
+  voiceRecorder.onstop = () => {
+    void processVoiceAudio();
+  };
   voiceRecorder.start();
   voiceRecording = true;
   btn?.classList.add("recording");
   $("#voiceBtnLabel").textContent = "Listening… tap to stop";
   setVoiceStatus("Listening…");
 }
-$("#voiceBtn")?.addEventListener("click", () => { void toggleVoice(); });
-document.querySelectorAll("[data-voice-cmd]").forEach((b) => b.addEventListener("click", () => { void runVoiceText(b.dataset.voiceCmd); }));
+$("#voiceBtn")?.addEventListener("click", () => {
+  void toggleVoice();
+});
+$$("[data-voice-cmd]").forEach((b) =>
+  b.addEventListener("click", () => {
+    void runVoiceText(b.dataset.voiceCmd);
+  }),
+);
 
 // --- Gesture sheets: swipe up = controls panel (over art), swipe down = notifications
 let sheetSig = "";
@@ -1096,66 +1694,111 @@ function renderControlSheet(s) {
     const st = row.querySelector(".sheet-state");
     if (st) st.textContent = tileStateText(d);
     const range = row.querySelector("[data-sheet-bright]");
-    if (range && d.brightness_pct != null && document.activeElement !== range) range.value = d.brightness_pct;
+    if (range && d.brightness_pct != null && document.activeElement !== range)
+      range.value = d.brightness_pct;
     const val = row.querySelector(".sheet-val");
     if (val) val.textContent = `${(d.value ?? 21).toFixed(1)}${d.unit || ""}`;
   }
 }
 let notifTab = "alerts";
 function renderNotifications(s) {
-  const list = $("#notifList"), summary = $("#notifSummary");
+  const list = $("#notifList"),
+    summary = $("#notifSummary");
   if (!list || !s) return;
-  document.querySelectorAll("[data-notif-tab]").forEach((b) => b.classList.toggle("active", b.dataset.notifTab === notifTab));
-  const onCount = (s.devices || []).filter((d) => d.on && d.type === "lifx").length;
+  $$("[data-notif-tab]").forEach((b) =>
+    b.classList.toggle("active", b.dataset.notifTab === notifTab),
+  );
+  const onCount = (s.devices || []).filter(
+    (d) => d.on && d.type === "lifx",
+  ).length;
   if (summary) {
-    summary.textContent = `Mode ${s.mode} · presence ${s.presence ? "detected" : "none"} · MQTT ${s.mqtt_connected ? "connected" : "reconnecting"} · ${onCount} light(s) on` +
-      ((s.settings?.tv?.enabled && s.tv_on === true) ? " · TV on (dimmed)" : "");
+    summary.textContent =
+      `Mode ${s.mode} · presence ${s.presence ? "detected" : "none"} · MQTT ${s.mqtt_connected ? "connected" : "reconnecting"} · ${onCount} light(s) on` +
+      (s.settings?.tv?.enabled && s.tv_on === true ? " · TV on (dimmed)" : "");
   }
-  const row = (t, x) => `<div class="notif-item"><span class="notif-time">${escapeHtml(t)}</span><span>${escapeHtml(x)}</span></div>`;
-  let html = "";
+  const row = (t, x) =>
+    `<div class="notif-item"><span class="notif-time">${escapeHtml(t)}</span><span>${escapeHtml(x)}</span></div>`;
+  let html: string;
   if (notifTab === "alerts") {
-    const alerts = [];
-    if (s.update?.available) alerts.push(["Update", `v${s.update.latest?.version} available — see Settings → System`]);
-    if (!s.mqtt_connected) alerts.push(["MQTT", "Broker disconnected — reconnecting"]);
-    for (const d of s.devices || []) if (d.type === "lifx" && d.available === false) alerts.push(["Light", `${d.name} unreachable`]);
-    if (s.settings?.tv?.enabled && s.tv_on === true) alerts.push(["TV", "TV is on — panel dimmed"]);
-    for (const e of (s.events || [])) {
+    const alerts: [string, string][] = [];
+    if (s.update?.available)
+      alerts.push([
+        "Update",
+        `v${s.update.latest?.version} available — see Settings → System`,
+      ]);
+    if (!s.mqtt_connected)
+      alerts.push(["MQTT", "Broker disconnected — reconnecting"]);
+    for (const d of s.devices || [])
+      if (d.type === "lifx" && d.available === false)
+        alerts.push(["Light", `${d.name} unreachable`]);
+    if (s.settings?.tv?.enabled && s.tv_on === true)
+      alerts.push(["TV", "TV is on — panel dimmed"]);
+    for (const e of s.events || []) {
       if (/fail|error|unreachable|lost|taken over/i.test(e)) {
         const m = String(e).match(/^(\S+)\s+(.*)$/);
         alerts.push([m ? m[1] : "", m ? m[2] : String(e)]);
       }
     }
-    html = alerts.slice(0, 20).map(([t, x]) => row(t, x)).join("") || `<div class="muted">No alerts ✓</div>`;
+    html =
+      alerts
+        .slice(0, 20)
+        .map(([t, x]) => row(t, x))
+        .join("") || `<div class="muted">No alerts ✓</div>`;
   } else if (notifTab === "news") {
     const items = s.news || [];
-    html = items.map((n) => row(n.feed || "News", n.title)).join("") || `<div class="muted">No headlines cached yet (check feed/settings).</div>`;
+    html =
+      items.map((n) => row(n.feed || "News", n.title)).join("") ||
+      `<div class="muted">No headlines cached yet (check feed/settings).</div>`;
   } else if (notifTab === "status") {
-    const rows = [];
-    for (const d of s.devices || []) rows.push([d.room || "Device", `${d.name}: ${tileStateText(d)}`]);
-    for (const sn of s.sensors || []) rows.push(["Sensor", `${sn.name}: ${sn.value ?? "—"}${sn.unit || ""}`]);
-    rows.push(["Portal", `idle→art ${s.idle_seconds}s · uptime ${Math.floor((s.uptime_seconds || 0) / 60)}m · v${s.version || "?"}`]);
-    html = rows.map(([t, x]) => row(t, x)).join("") || `<div class="muted">Nothing to show.</div>`;
-  } else { // events
-    html = (s.events || []).slice(0, 25).map((e) => {
-      const m = String(e).match(/^(\S+)\s+(.*)$/);
-      return row(m ? m[1] : "", m ? m[2] : String(e));
-    }).join("") || `<div class="muted">Nothing yet.</div>`;
+    const rows: [string, string][] = [];
+    for (const d of s.devices || [])
+      rows.push([d.room || "Device", `${d.name}: ${tileStateText(d)}`]);
+    for (const sn of s.sensors || [])
+      rows.push(["Sensor", `${sn.name}: ${sn.value ?? "—"}${sn.unit || ""}`]);
+    rows.push([
+      "Portal",
+      `idle→art ${s.idle_seconds}s · uptime ${Math.floor((s.uptime_seconds || 0) / 60)}m · v${s.version || "?"}`,
+    ]);
+    html =
+      rows.map(([t, x]) => row(t, x)).join("") ||
+      `<div class="muted">Nothing to show.</div>`;
+  } else {
+    // events
+    html =
+      (s.events || [])
+        .slice(0, 25)
+        .map((e) => {
+          const m = String(e).match(/^(\S+)\s+(.*)$/);
+          return row(m ? m[1] : "", m ? m[2] : String(e));
+        })
+        .join("") || `<div class="muted">Nothing yet.</div>`;
   }
   list.innerHTML = html;
 }
-document.querySelectorAll("[data-notif-tab]").forEach((b) => {
-  b.addEventListener("click", () => { notifTab = b.dataset.notifTab; if (serverState) renderNotifications(serverState); });
+$$("[data-notif-tab]").forEach((b) => {
+  b.addEventListener("click", () => {
+    notifTab = b.dataset.notifTab;
+    if (serverState) renderNotifications(serverState);
+  });
 });
 function openControlSheet() {
   if (serverState) renderControlSheet(serverState);
-  const sh = $("#controlSheet"); if (sh) sh.hidden = false;
+  const sh = $("#controlSheet");
+  if (sh) sh.hidden = false;
 }
-function closeControlSheet() { const sh = $("#controlSheet"); if (sh) sh.hidden = true; }
+function closeControlSheet() {
+  const sh = $("#controlSheet");
+  if (sh) sh.hidden = true;
+}
 function openNotifications() {
   if (serverState) renderNotifications(serverState);
-  const sh = $("#notifSheet"); if (sh) sh.hidden = false;
+  const sh = $("#notifSheet");
+  if (sh) sh.hidden = false;
 }
-function closeNotifications() { const sh = $("#notifSheet"); if (sh) sh.hidden = true; }
+function closeNotifications() {
+  const sh = $("#notifSheet");
+  if (sh) sh.hidden = true;
+}
 $("#sheetClose")?.addEventListener("click", closeControlSheet);
 $("#notifClose")?.addEventListener("click", closeNotifications);
 $("#sheetAllOff")?.addEventListener("click", async () => {
@@ -1165,12 +1808,28 @@ $("#sheetAllOff")?.addEventListener("click", async () => {
 $("#sheetTiles")?.addEventListener("click", async (e) => {
   const rowEl = e.target.closest("[data-sheet]");
   if (!rowEl) return;
-  const dev = (serverState?.devices || []).find((d) => d.id === rowEl.dataset.sheet);
+  const dev = (serverState?.devices || []).find(
+    (d) => d.id === rowEl.dataset.sheet,
+  );
   if (!dev) return;
   const tempBtn = e.target.closest("[data-sheet-temp]");
   const stepBtn = e.target.closest("[data-sheet-step]");
-  if (tempBtn) { await post("/api/lifx", { id: dev.id, action: "temp", kelvin: parseInt(tempBtn.dataset.sheetTemp, 10) }); poll(); return; }
-  if (stepBtn) { await post("/api/thermostat", { value: (dev.value ?? 21) + parseFloat(stepBtn.dataset.sheetStep) }); poll(); return; }
+  if (tempBtn) {
+    await post("/api/lifx", {
+      id: dev.id,
+      action: "temp",
+      kelvin: parseInt(tempBtn.dataset.sheetTemp, 10),
+    });
+    poll();
+    return;
+  }
+  if (stepBtn) {
+    await post("/api/thermostat", {
+      value: (dev.value ?? 21) + parseFloat(stepBtn.dataset.sheetStep),
+    });
+    poll();
+    return;
+  }
   if (e.target.closest(".sheet-main") && dev.type !== "climate") {
     await post("/api/light", { id: dev.id, on: !(dev.on === true) });
     poll();
@@ -1180,27 +1839,42 @@ $("#sheetTiles")?.addEventListener("change", async (e) => {
   const range = e.target.closest("[data-sheet-bright]");
   if (!range) return;
   const rowEl = range.closest("[data-sheet]");
-  await post("/api/lifx", { id: rowEl.dataset.sheet, action: "brightness", brightness_pct: parseInt(range.value, 10) });
+  await post("/api/lifx", {
+    id: rowEl.dataset.sheet,
+    action: "brightness",
+    brightness_pct: parseInt(range.value, 10),
+  });
   poll();
 });
 // Swipe tracking on the stage (art mode has touch-action:none so gestures reach us reliably).
-let gesture = null;
-stage.addEventListener("pointerdown", (e) => { gesture = { x: e.clientX, y: e.clientY, id: e.pointerId }; });
+let gesture: any = null;
+stage.addEventListener("pointerdown", (e) => {
+  gesture = { x: e.clientX, y: e.clientY, id: e.pointerId };
+});
 stage.addEventListener("pointerup", (e) => {
-  if (!gesture || e.pointerId !== gesture.id) { if (!gesture) onTouch("pointer", e); return; }
-  const dy = e.clientY - gesture.y, dx = e.clientX - gesture.x;
+  if (!gesture || e.pointerId !== gesture.id) {
+    if (!gesture) onTouch("pointer", e);
+    return;
+  }
+  const dy = e.clientY - gesture.y,
+    dx = e.clientX - gesture.x;
   gesture = null;
   const isSwipe = Math.abs(dy) >= 60 && Math.abs(dy) > Math.abs(dx) * 1.4;
-  if (!isSwipe) { onTouch("pointer", e); return; }
+  if (!isSwipe) {
+    onTouch("pointer", e);
+    return;
+  }
   // Swipes are active in art mode, when a sheet is open, or from the dashboard top bar.
   const sheetOpen = !$("#controlSheet")?.hidden || !$("#notifSheet")?.hidden;
   const fromDashTop = Boolean(e.target.closest?.(".dash-top"));
   if (serverMode === "art" || sheetOpen || fromDashTop) {
-    if (dy < 0) { // swipe up
+    if (dy < 0) {
+      // swipe up
       if (!$("#notifSheet")?.hidden) closeNotifications();
       else if (serverMode === "art") openControlSheet();
       else if (serverMode === "dashboard") post("/api/mode", { mode: "art" });
-    } else { // swipe down
+    } else {
+      // swipe down
       if (!$("#controlSheet")?.hidden) closeControlSheet();
       else if (serverMode !== "off") openNotifications();
     }
@@ -1208,13 +1882,21 @@ stage.addEventListener("pointerup", (e) => {
   }
   onTouch("pointer", e);
 });
-stage.addEventListener("pointercancel", () => { gesture = null; });
+stage.addEventListener("pointercancel", () => {
+  gesture = null;
+});
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { closeControlSheet(); closeNotifications(); hideOverlay(); }
+  if (e.key === "Escape") {
+    closeControlSheet();
+    closeNotifications();
+    hideOverlay();
+  }
 });
 
 // --- On-screen keyboard (shared by notes, maps, AI, chat, settings text fields)
-let oskTarget = null, oskShift = false, oskNum = false;
+let oskTarget: any = null,
+  oskShift = false,
+  oskNum = false;
 const OSK_ALPHA = [
   ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
   ["a", "s", "d", "f", "g", "h", "j", "k", "l"],
@@ -1231,25 +1913,65 @@ function renderOsk() {
   const rowsEl = $("#oskRows");
   if (!rowsEl) return;
   const rows = oskNum ? OSK_NUM : OSK_ALPHA;
-  rowsEl.innerHTML = rows.map((row) => `<div class="osk-row">${row.map((k) => {
-    const label = k === "back" ? "⌫" : k === "space" ? "Space" : k === "enter" ? "Enter" : k === "close" ? "Close"
-      : k === "num" ? (oskNum ? "ABC" : "123") : k === "shift" ? "⇧" : k;
-    const val = (!oskNum && k.length === 1 && oskShift) ? k.toUpperCase() : k;
-    const wide = ["space", "enter", "close", "num", "abc", "shift"].includes(k) ? " wide" : "";
-    return `<button type="button" class="osk-key${wide}" data-key="${val}">${label}</button>`;
-  }).join("")}</div>`).join("");
+  rowsEl.innerHTML = rows
+    .map(
+      (row) =>
+        `<div class="osk-row">${row
+          .map((k) => {
+            const label =
+              k === "back"
+                ? "⌫"
+                : k === "space"
+                  ? "Space"
+                  : k === "enter"
+                    ? "Enter"
+                    : k === "close"
+                      ? "Close"
+                      : k === "num"
+                        ? oskNum
+                          ? "ABC"
+                          : "123"
+                        : k === "shift"
+                          ? "⇧"
+                          : k;
+            const val =
+              !oskNum && k.length === 1 && oskShift ? k.toUpperCase() : k;
+            const wide = [
+              "space",
+              "enter",
+              "close",
+              "num",
+              "abc",
+              "shift",
+            ].includes(k)
+              ? " wide"
+              : "";
+            return `<button type="button" class="osk-key${wide}" data-key="${val}">${label}</button>`;
+          })
+          .join("")}</div>`,
+    )
+    .join("");
 }
 function openOsk(el) {
   oskTarget = el;
   const nameEl = $("#oskTargetName");
-  if (nameEl) nameEl.textContent = `Keyboard — ${el.placeholder || el.id || "input"}`;
+  if (nameEl)
+    nameEl.textContent = `Keyboard — ${el.placeholder || el.id || "input"}`;
   const osk = $("#osk");
   if (osk) osk.hidden = false;
   renderOsk();
 }
-function closeOsk() { const o = $("#osk"); if (o) o.hidden = true; oskTarget = null; }
-document.addEventListener("focusin", (e) => { if (e.target?.matches?.("[data-kbd]")) openOsk(e.target); });
-document.addEventListener("click", (e) => { if (e.target?.matches?.("[data-kbd]")) openOsk(e.target); });
+function closeOsk() {
+  const o = $("#osk");
+  if (o) o.hidden = true;
+  oskTarget = null;
+}
+document.addEventListener("focusin", (e) => {
+  if ((e.target as any)?.matches?.("[data-kbd]")) openOsk(e.target as any);
+});
+document.addEventListener("click", (e) => {
+  if ((e.target as any)?.matches?.("[data-kbd]")) openOsk(e.target as any);
+});
 $("#oskClose")?.addEventListener("click", closeOsk);
 $("#osk")?.addEventListener("pointerdown", (e) => {
   const btn = e.target.closest("[data-key]");
@@ -1257,15 +1979,31 @@ $("#osk")?.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   const k = btn.dataset.key;
   const el = oskTarget;
-  if (k === "close") { closeOsk(); return; }
-  if (k === "shift") { oskShift = !oskShift; renderOsk(); return; }
-  if (k === "num" || k === "abc") { oskNum = !oskNum; renderOsk(); return; }
+  if (k === "close") {
+    closeOsk();
+    return;
+  }
+  if (k === "shift") {
+    oskShift = !oskShift;
+    renderOsk();
+    return;
+  }
+  if (k === "num" || k === "abc") {
+    oskNum = !oskNum;
+    renderOsk();
+    return;
+  }
   if (k === "back") el.value = el.value.slice(0, -1);
   else if (k === "space") el.value += " ";
   else if (k === "enter") {
-    if (el.id === "chatInput") { sendChat(); }
-    else if (el.tagName === "TEXTAREA") el.value += "\n";
-    else { closeOsk(); el.blur?.(); return; }
+    if (el.id === "chatInput") {
+      sendChat();
+    } else if (el.tagName === "TEXTAREA") el.value += "\n";
+    else {
+      closeOsk();
+      el.blur?.();
+      return;
+    }
   } else el.value += k;
   el.dispatchEvent(new Event("input", { bubbles: true }));
   el.focus?.();
@@ -1273,22 +2011,37 @@ $("#osk")?.addEventListener("pointerdown", (e) => {
 
 // Group the settings rows into tabbed panes at runtime (existing controls keep working).
 function showSetPane(name) {
-  document.querySelectorAll(".set-pane").forEach((p) => { p.hidden = p.dataset.pane !== name; });
-  document.querySelectorAll("[data-set-tab]").forEach((b) => b.classList.toggle("active", b.dataset.setTab === name));
-  try { localStorage.setItem("wallportal-settab", name); } catch {}
+  $$(".set-pane").forEach((p) => {
+    p.hidden = p.dataset.pane !== name;
+  });
+  $$("[data-set-tab]").forEach((b) =>
+    b.classList.toggle("active", b.dataset.setTab === name),
+  );
+  try {
+    localStorage.setItem("wallportal-settab", name);
+  } catch {}
 }
 function organizeSettingsTabs() {
-  const panel = document.querySelector(".settings-panel");
+  const panel = document.querySelector<HTMLElement>(".settings-panel");
   if (!panel || panel.dataset.organized) return;
   panel.dataset.organized = "1";
   const groups = {
-    display: ["#setIdle", "#setMat", "#setWeather", "#setNews", "#setOverlayIdle", "#setClock24", "#setDensity", "#setAccent"],
+    display: [
+      "#setIdle",
+      "#setMat",
+      "#setWeather",
+      "#setNews",
+      "#setOverlayIdle",
+      "#setClock24",
+      "#setDensity",
+      "#setAccent",
+    ],
     art: ["#setArtInterval", "#setArtSource", "#setArtOnline"],
     feeds: ["#setWxLabel", "#setNewsFeeds"],
     apps: ["#setStudyCount", "#setWhisperUrl", "#setTgToken"],
     system: ["#setNight", "#setPresence", "#setTvEnabled", "#setUpdateUrl"],
   };
-  const panes = {};
+  const panes: Record<string, HTMLElement> = {};
   for (const name of Object.keys(groups)) {
     const d = document.createElement("div");
     d.className = "set-pane";
@@ -1297,22 +2050,28 @@ function organizeSettingsTabs() {
     panel.appendChild(d);
     panes[name] = d;
   }
-  const grab = (el) => (el ? (el.closest(".set-block") || el.closest(".set-row") || el) : null);
+  const grab = (el) =>
+    el ? el.closest(".set-block") || el.closest(".set-row") || el : null;
   for (const [name, sels] of Object.entries(groups)) {
     for (const sel of sels) {
       const el = grab(document.querySelector(sel));
       if (el && !panes[name].contains(el)) panes[name].appendChild(el);
     }
   }
-  document.querySelectorAll(".app-toggle").forEach((el) => {
+  $$(".app-toggle").forEach((el) => {
     const row = grab(el);
     if (row) panes.apps.appendChild(row);
   });
   const note = panel.querySelector(":scope > .set-note");
   if (note) panes.system.appendChild(note);
-  document.querySelectorAll("[data-set-tab]").forEach((b) => b.addEventListener("click", () => showSetPane(b.dataset.setTab)));
-  let initial = "display";
-  try { const saved = localStorage.getItem("wallportal-settab"); if (groups[saved]) initial = saved; } catch {}
+  $$("[data-set-tab]").forEach((b) =>
+    b.addEventListener("click", () => showSetPane(b.dataset.setTab)),
+  );
+  let initial: string = "display";
+  try {
+    const saved = localStorage.getItem("wallportal-settab");
+    if (saved && (groups as Record<string, string[]>)[saved]) initial = saved;
+  } catch {}
   showSetPane(initial);
 }
 
@@ -1320,7 +2079,10 @@ async function init() {
   organizeSettingsTabs();
   const sel = $("#profileSel");
   Object.entries(PROFILES).forEach(([k, p]) => {
-    const o = document.createElement("option"); o.value = k; o.textContent = p.name; sel.appendChild(o);
+    const o = document.createElement("option");
+    o.value = k;
+    o.textContent = p.name;
+    sel.appendChild(o);
   });
   sel.value = "radxa32";
   applyUiPrefs();

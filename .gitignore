@@ -4,6 +4,7 @@ __pycache__/
 *.pyc
 .tools/
 dist/
+electron/dist-electron/
 portal/wall-portal
 portal/wall-portal-jit
 portal/wall-portal-arm64
