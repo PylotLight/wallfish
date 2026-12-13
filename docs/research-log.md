@@ -353,3 +353,11 @@ install support (#7857 PR / #12136), iptsd #229 (udev hidraw probing
 stalling enumeration/locking the lock screen — also relevant to our
 *final* USB-HID panel touch), and linux-surface #2434/#2150 updates with
 logs. Full attempt plan added to surface-book-test-rig.md.
+
+**Correction (2026-12-13, later): AU-only purchasing.** The Beetronics
+32TS7M is excluded despite the best verified spec sheet — no Australian
+purchase path (US store only), and the constraint is AU stock/warranty/
+returns only. That same ships-from-within-AU check now gates the Amazon
+AU listings too (JEESTON `B0H8SWJRF5`, GreenTouch `B08NV7WKCZ`): confirm
+the unit ships domestically before paying. ADM (AU company, made-to-order
+in AU) is unaffected. Shortlist tiers updated in hardware.md.
