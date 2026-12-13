@@ -69,7 +69,7 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
 
 ## Mini-apps (gateable in Settings)
 
-- ✅ Notes: server-persisted notes with shared on-screen keyboard (also used by all text inputs)
+- ✅ Notes: server-persisted notes with shared on-screen keyboard (also used by all text inputs) — OSK is touch-only (never opens for mouse/physical keyboard; real keypress dismisses it), minimisable to its header bar, draggable by the header, closes on outside tap, and can be disabled entirely in Settings → Display (`osk_enabled`). The update banner lifts above the OSK so it never covers it, and Settings → Updates has its own **Update now** button (not just the banner)
 - ✅ Japanese study: daily kanji flip-cards (date-seeded, count configurable), daily kana set, hiragana/katakana chart with romaji, got-it/learning marks (localStorage)
 - ✅ Maps: Google Maps embed search + category chips (no sign-in in embed)
 - ✅ AI search: Perplexity/ChatGPT/Claude/Maps popup windows (Electron persistent-login window; sites refuse iframes)

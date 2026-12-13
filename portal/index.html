@@ -124,6 +124,9 @@
             <label class="set-row"><span>Artwork mat (passe-partout)</span>
               <input type="checkbox" id="setMat">
             </label>
+            <label class="set-row"><span>On-screen keyboard (touch panels)</span>
+              <input type="checkbox" id="setOsk" checked>
+            </label>
             <label class="set-row"><span>Artwork changes every</span>
               <select id="setArtInterval">
                 <option value="5">5s</option>
@@ -245,6 +248,7 @@
               <input class="txt-input" id="setUpdateUrl" data-kbd placeholder="Update manifest URL (…/manifest.json)">
               <div class="set-inputs">
                 <button type="button" id="setUpdateCheck">Check now</button>
+                <button type="button" id="setUpdateApply" hidden>Update now</button>
                 <span id="setUpdateStatus" class="muted">—</span>
               </div>
             </div>
@@ -407,7 +411,7 @@
       </div>
       <!-- On-screen keyboard (inside the panel; data-kbd inputs open it) -->
       <div id="osk" class="glass" hidden>
-        <div class="osk-head"><span id="oskTargetName">Keyboard</span><button type="button" id="oskClose">Close</button></div>
+        <div class="osk-head" id="oskHead"><span id="oskTargetName">Keyboard — drag to move</span><span class="osk-btns"><button type="button" id="oskMin">Minimise</button><button type="button" id="oskClose">Close</button></span></div>
         <div class="osk-rows" id="oskRows"></div>
       </div>
     </div>

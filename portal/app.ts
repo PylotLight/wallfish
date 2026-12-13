@@ -524,6 +524,9 @@ const postSettings = (patch) => post("/api/settings", { settings: patch });
 $("#setWeather").addEventListener("change", (e) =>
   postSettings({ weather_enabled: e.target.checked }),
 );
+$("#setOsk")?.addEventListener("change", (e: any) =>
+  postSettings({ osk_enabled: e.target.checked }),
+);
 $("#setNews").addEventListener("change", (e) =>
   postSettings({ news_enabled: e.target.checked }),
 );
@@ -1020,6 +1023,11 @@ function applyServerSettings(s) {
     if (el && focused !== el) el.checked = Boolean(val);
   };
   setChk("#setWeather", st.weather_enabled);
+  if (typeof st.osk_enabled === "boolean") {
+    setChk("#setOsk", st.osk_enabled);
+    oskEnabled = st.osk_enabled;
+    if (!oskEnabled) closeOsk();
+  }
   setChk("#setNews", st.news_enabled);
   setChk("#setClock24", st.clock_24h);
   setVal("#setArtSource", st.art_source);
@@ -1151,6 +1159,8 @@ function applyServerSettings(s) {
       banner.hidden = false;
     } else banner.hidden = true;
   }
+  const setApply = $("#setUpdateApply");
+  if (setApply) setApply.hidden = !(upd.available && upd.latest?.version);
   const ust = $("#setUpdateStatus");
   if (ust && focused !== ust) {
     ust.textContent = !upd.configured
@@ -1174,16 +1184,24 @@ $("#updateLaterBtn")?.addEventListener("click", () => {
   const b = $("#updateBanner");
   if (b) b.hidden = true;
 });
-$("#updateNowBtn")?.addEventListener("click", async () => {
+async function applyPortalUpdate() {
   const t = $("#updateText");
+  const stEl = $("#setUpdateStatus");
+  const btns = [$("#updateNowBtn"), $("#setUpdateApply")].filter(Boolean);
+  for (const b of btns) b.disabled = true;
   if (t) t.textContent = "Updating…";
+  if (stEl) stEl.textContent = "Updating…";
   const r = await post("/api/update/apply", {});
-  if (t)
-    t.textContent = r?.ok
-      ? "Updated — restarting…"
-      : `Update failed: ${r?.error || "see portal log"}`;
+  const msg = r?.ok
+    ? "Updated ✓ — restarting…"
+    : `Update failed: ${r?.error || "see portal log"}`;
+  if (t) t.textContent = msg;
+  if (stEl) stEl.textContent = msg;
+  for (const b of btns) b.disabled = false;
   if (r?.ok) setTimeout(() => location.reload(), 3000);
-});
+}
+$("#updateNowBtn")?.addEventListener("click", applyPortalUpdate);
+$("#setUpdateApply")?.addEventListener("click", applyPortalUpdate);
 
 async function poll() {
   try {
@@ -2096,27 +2114,138 @@ function renderOsk() {
     )
     .join("");
 }
+// OSK behaviour: open only for touch/pen (never mouse/physical-keyboard),
+// minimise + drag by the header, close on outside tap or real keypress, and
+// a Settings kill-switch (osk_enabled, server-persisted). The update banner
+// lifts above the keyboard so its buttons are never covered.
+let oskEnabled = true;
+let oskMinimised = false;
+let lastPointerType = "";
+let oskSuppressed = false;
+function liftBannerForOsk() {
+  const b = $("#updateBanner");
+  if (!b) return;
+  const o = $("#osk");
+  if (!o || o.hidden) {
+    b.style.bottom = "";
+    return;
+  }
+  const sr = $("#stage").getBoundingClientRect();
+  const orr = o.getBoundingClientRect();
+  b.style.bottom = `${Math.max(18, sr.bottom - orr.top + 10)}px`;
+}
+function setOskMinimised(min: boolean) {
+  oskMinimised = min;
+  const o = $("#osk");
+  if (o) o.classList.toggle("min", min);
+  const btn = $("#oskMin");
+  if (btn) btn.textContent = min ? "Expand" : "Minimise";
+  requestAnimationFrame(liftBannerForOsk);
+}
+function resetOskPosition() {
+  const o = $("#osk");
+  if (!o) return;
+  o.style.left = "";
+  o.style.right = "";
+  o.style.top = "";
+  o.style.bottom = "";
+  o.style.width = "";
+}
 function openOsk(el) {
   oskTarget = el;
   const nameEl = $("#oskTargetName");
   if (nameEl)
-    nameEl.textContent = `Keyboard — ${el.placeholder || el.id || "input"}`;
+    nameEl.textContent = `Keyboard — ${el.placeholder || el.id || "input"} · drag header to move`;
   const osk = $("#osk");
   if (osk) osk.hidden = false;
+  resetOskPosition();
+  setOskMinimised(false);
   renderOsk();
+  requestAnimationFrame(liftBannerForOsk);
 }
 function closeOsk() {
   const o = $("#osk");
   if (o) o.hidden = true;
   oskTarget = null;
+  liftBannerForOsk();
 }
+function maybeOpenOsk(el: any) {
+  if (!oskEnabled || oskSuppressed) return;
+  if (lastPointerType === "mouse") return;
+  openOsk(el);
+}
+document.addEventListener("pointerdown", (e: any) => {
+  lastPointerType = e.pointerType || "";
+  if (lastPointerType && lastPointerType !== "mouse") oskSuppressed = false;
+  const o = $("#osk");
+  if (
+    o &&
+    !o.hidden &&
+    !e.target?.closest?.("#osk") &&
+    !e.target?.closest?.("[data-kbd]")
+  )
+    closeOsk();
+});
+document.addEventListener("keydown", (e: any) => {
+  const o = $("#osk");
+  if (!o || o.hidden) return;
+  if (e.target?.closest?.("#osk")) return;
+  if (e.key?.length === 1 || ["Backspace", "Enter", "Tab"].includes(e.key)) {
+    // A real keyboard is in use: hide the OSK until the next touch tap.
+    oskSuppressed = true;
+    closeOsk();
+  }
+});
 document.addEventListener("focusin", (e) => {
-  if ((e.target as any)?.matches?.("[data-kbd]")) openOsk(e.target as any);
+  if ((e.target as any)?.matches?.("[data-kbd]")) maybeOpenOsk(e.target as any);
 });
 document.addEventListener("click", (e) => {
-  if ((e.target as any)?.matches?.("[data-kbd]")) openOsk(e.target as any);
+  if ((e.target as any)?.matches?.("[data-kbd]")) maybeOpenOsk(e.target as any);
 });
 $("#oskClose")?.addEventListener("click", closeOsk);
+$("#oskMin")?.addEventListener("click", () => setOskMinimised(!oskMinimised));
+// Drag the keyboard by its header (clamped to the stage).
+let oskDrag: any = null;
+const oskHeadEl = $("#oskHead");
+oskHeadEl?.addEventListener("pointerdown", (e: any) => {
+  if (e.target?.closest?.("button")) return;
+  const o = $("#osk");
+  if (!o) return;
+  const r = o.getBoundingClientRect();
+  const sr = $("#stage").getBoundingClientRect();
+  oskDrag = { dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width };
+  o.style.width = `${r.width}px`;
+  o.style.left = `${r.left - sr.left}px`;
+  o.style.top = `${r.top - sr.top}px`;
+  o.style.right = "auto";
+  o.style.bottom = "auto";
+  try {
+    oskHeadEl.setPointerCapture?.(e.pointerId);
+  } catch {}
+  e.preventDefault();
+});
+oskHeadEl?.addEventListener("pointermove", (e: any) => {
+  if (!oskDrag) return;
+  const o = $("#osk");
+  const sr = $("#stage").getBoundingClientRect();
+  const x = Math.max(
+    0,
+    Math.min(e.clientX - sr.left - oskDrag.dx, sr.width - oskDrag.w),
+  );
+  const y = Math.max(
+    0,
+    Math.min(e.clientY - sr.top - oskDrag.dy, sr.height - 48),
+  );
+  o.style.left = `${x}px`;
+  o.style.top = `${y}px`;
+  liftBannerForOsk();
+});
+for (const evName of ["pointerup", "pointercancel"] as const) {
+  oskHeadEl?.addEventListener(evName, () => {
+    oskDrag = null;
+    liftBannerForOsk();
+  });
+}
 $("#osk")?.addEventListener("pointerdown", (e) => {
   const btn = e.target.closest("[data-key]");
   if (!btn || !oskTarget) return;
@@ -2173,6 +2302,7 @@ function organizeSettingsTabs() {
     display: [
       "#setIdle",
       "#setMat",
+      "#setOsk",
       "#setWeather",
       "#setNews",
       "#setOverlayIdle",

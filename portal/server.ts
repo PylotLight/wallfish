@@ -193,6 +193,7 @@ interface Settings {
   art_source: string;
   art_favourites: string[];
   news_enabled: boolean;
+  osk_enabled: boolean;
   weather_enabled: boolean;
   clock_24h: boolean;
   ui_density: string;
@@ -262,6 +263,7 @@ const settings: Settings = {
   art_source: "all",
   art_favourites: [],
   news_enabled: false,
+  osk_enabled: true,
   weather_enabled: true,
   clock_24h: false,
   ui_density: "comfortable",
@@ -343,7 +345,12 @@ function mergeSettings(p: any): void {
     );
   if (p.study_count !== undefined)
     settings.study_count = clamp(p.study_count, 1, 10, settings.study_count);
-  for (const k of ["news_enabled", "weather_enabled", "clock_24h"] as const)
+  for (const k of [
+    "news_enabled",
+    "weather_enabled",
+    "clock_24h",
+    "osk_enabled",
+  ] as const)
     if (typeof p[k] === "boolean") (settings as any)[k] = p[k];
   if (
     ["all", "local", "generated", "immich", "online", "favourites"].includes(

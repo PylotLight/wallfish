@@ -384,6 +384,44 @@ function createWindow(): BrowserWindow {
             console.log(`[shot] wrote ${voicePath}`);
           }
         }
+        // On-screen keyboard: touch-tap a field opens it, Minimise collapses
+        // it to the header bar, and the header drags it around the stage.
+        await (win as BrowserWindow).webContents.executeJavaScript(
+          "document.querySelector('[data-nav=\"apps\"]')?.click()",
+        );
+        await new Promise((r) => setTimeout(r, 900));
+        await (win as BrowserWindow).webContents.executeJavaScript(
+          "[...document.querySelectorAll('#appsGrid .app-card')].find((c) => c.textContent.includes('Notes'))?.click()",
+        );
+        await new Promise((r) => setTimeout(r, 1200));
+        await (win as BrowserWindow).webContents.executeJavaScript(
+          `(()=>{const el=document.querySelector('#noteTitle');const o={pointerId:13,bubbles:true,pointerType:'touch',clientX:400,clientY:300};el.dispatchEvent(new PointerEvent('pointerdown',o));el.dispatchEvent(new PointerEvent('pointerup',o));el.dispatchEvent(new MouseEvent('click',{bubbles:true}));})()`,
+        );
+        await new Promise((r) => setTimeout(r, 900));
+        const imgOsk = await (win as BrowserWindow).webContents.capturePage();
+        const oskPath = `${SHOT_PREFIX}-osk.png`;
+        fs.writeFileSync(oskPath, imgOsk.toPNG());
+        console.log(`[shot] wrote ${oskPath}`);
+        await (win as BrowserWindow).webContents.executeJavaScript(
+          "document.querySelector('#oskMin')?.click()",
+        );
+        await new Promise((r) => setTimeout(r, 700));
+        const imgOskMin = await (
+          win as BrowserWindow
+        ).webContents.capturePage();
+        const oskMinPath = `${SHOT_PREFIX}-osk-min.png`;
+        fs.writeFileSync(oskMinPath, imgOskMin.toPNG());
+        console.log(`[shot] wrote ${oskMinPath}`);
+        await (win as BrowserWindow).webContents.executeJavaScript(
+          `(()=>{const h=document.querySelector('#oskHead');const r=h.getBoundingClientRect();const x=r.left+60,y=r.top+20;const o={pointerId:14,bubbles:true,pointerType:'touch',clientX:x,clientY:y};h.dispatchEvent(new PointerEvent('pointerdown',o));h.dispatchEvent(new PointerEvent('pointermove',{...o,clientX:x,clientY:Math.max(80,y-180)}));h.dispatchEvent(new PointerEvent('pointerup',{...o,clientX:x,clientY:Math.max(80,y-180)}));})()`,
+        );
+        await new Promise((r) => setTimeout(r, 700));
+        const imgOskDrag = await (
+          win as BrowserWindow
+        ).webContents.capturePage();
+        const oskDragPath = `${SHOT_PREFIX}-osk-drag.png`;
+        fs.writeFileSync(oskDragPath, imgOskDrag.toPNG());
+        console.log(`[shot] wrote ${oskDragPath}`);
       } catch (e: any) {
         console.error("[shot] failed:", e);
       }
