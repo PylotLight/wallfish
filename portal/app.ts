@@ -1602,6 +1602,20 @@ $("#mapExpandBtn")?.addEventListener("click", () => {
 document.addEventListener("fullscreenchange", () => {
   if (!document.fullscreenElement) setMapExpanded(false);
 });
+// Full signed-in Google Maps in a popup window (Electron persistent-login
+// session; new tab in a browser). The embed above can't be signed in and
+// always carries Google's "Open in Maps" card — this is the proper view.
+$("#mapOpenBtn")?.addEventListener("click", () => {
+  const q = $("#mapQ").value.trim() || "Melbourne";
+  const url = `https://www.google.com/maps?q=${encodeURIComponent(q)}`;
+  try {
+    if ((window as any).kioskAPI?.openWindow)
+      (window as any).kioskAPI.openWindow(url);
+    else window.open(url, "_blank", "noopener,noreferrer");
+  } catch {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+});
 function searchMaps(q) {
   const frame = $("#mapsFrame");
   if (frame && q)

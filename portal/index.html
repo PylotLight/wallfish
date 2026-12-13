@@ -352,6 +352,7 @@
             <input class="txt-input" id="mapQ" data-kbd placeholder="Search a place or address">
             <button type="button" id="mapSearch">Search</button>
             <button type="button" id="mapExpandBtn">Expand map</button>
+            <button type="button" id="mapOpenBtn">Open full Maps</button>
           </div>
           <div class="row buttons" style="margin-top:10px">
             <button type="button" class="chip-btn" data-mapq="cafés near me">Cafés</button>
@@ -360,7 +361,7 @@
             <button type="button" class="chip-btn" data-mapq="Melbourne CBD">Melbourne CBD</button>
           </div>
           <iframe id="mapsFrame" class="mapframe" title="Map" allowfullscreen src="https://www.google.com/maps?q=Melbourne&output=embed" loading="lazy"></iframe>
-          <p class="set-note">Embed view (no sign-in). For your signed-in Google Maps with full interaction, open Maps in the AI browser window instead.</p>
+          <p class="set-note">Embed view (no sign-in — Google stamps an “Open in Maps” card on every embed and refuses to be iframed when signed in). <b>Open full Maps</b> launches the real signed-in Google Maps in its own window (persistent login in Electron).</p>
         </section>
 
         <section id="page-app-chat" class="page scroll" hidden>
