@@ -244,6 +244,14 @@
               <input class="txt-input num" id="setTvDim" data-kbd inputmode="numeric" placeholder="Dim to % when TV on (default 35)">
             </div>
             <div class="set-block">
+              <span class="set-label">MQTT broker (reconnects on change)</span>
+              <div class="set-inputs">
+                <input class="txt-input" id="setMqttHost" data-kbd placeholder="Broker host/IP e.g. 192.168.1.10">
+                <input class="txt-input num" id="setMqttPort" data-kbd inputmode="numeric" placeholder="1883">
+              </div>
+              <p class="set-note">The cluster Mosquitto is at your cluster-node IP on port 1883 — unless your NAS runs its own broker, in which case use that IP. The server log line “MQTT problem” means it can't reach this host/port.</p>
+            </div>
+            <div class="set-block">
               <span class="set-label">Updates</span>
               <input class="txt-input" id="setUpdateUrl" data-kbd placeholder="Update manifest URL (…/manifest.json)">
               <div class="set-inputs">
@@ -338,11 +346,12 @@
           </div>
         </section>
 
-        <section id="page-app-maps" class="page scroll" hidden>
+        <section id="page-app-maps" class="page fill" hidden>
           <h2 class="page-title">Maps</h2>
           <div class="set-inputs">
             <input class="txt-input" id="mapQ" data-kbd placeholder="Search a place or address">
             <button type="button" id="mapSearch">Search</button>
+            <button type="button" id="mapExpandBtn">Expand map</button>
           </div>
           <div class="row buttons" style="margin-top:10px">
             <button type="button" class="chip-btn" data-mapq="cafés near me">Cafés</button>
@@ -350,7 +359,7 @@
             <button type="button" class="chip-btn" data-mapq="supermarkets near me">Supermarkets</button>
             <button type="button" class="chip-btn" data-mapq="Melbourne CBD">Melbourne CBD</button>
           </div>
-          <iframe id="mapsFrame" class="mapframe" title="Map" src="https://www.google.com/maps?q=Melbourne&output=embed" loading="lazy"></iframe>
+          <iframe id="mapsFrame" class="mapframe" title="Map" allowfullscreen src="https://www.google.com/maps?q=Melbourne&output=embed" loading="lazy"></iframe>
           <p class="set-note">Embed view (no sign-in). For your signed-in Google Maps with full interaction, open Maps in the AI browser window instead.</p>
         </section>
 
@@ -414,11 +423,13 @@
         <div class="osk-head" id="oskHead"><span id="oskTargetName">Keyboard — drag to move</span><span class="osk-btns"><button type="button" id="oskMin">Minimise</button><button type="button" id="oskClose">Close</button></span></div>
         <div class="osk-rows" id="oskRows"></div>
       </div>
-    </div>
-    <div id="updateBanner" class="glass" hidden>
-      <span id="updateText">Update available</span>
-      <button type="button" id="updateNowBtn">Update now</button>
-      <button type="button" id="updateLaterBtn">Later</button>
+      <!-- Update banner lives INSIDE the stage so it shows in fullscreen too
+           (siblings of a fullscreen element are not rendered there). -->
+      <div id="updateBanner" class="glass" hidden>
+        <span id="updateText">Update available</span>
+        <button type="button" id="updateNowBtn">Update now</button>
+        <button type="button" id="updateLaterBtn">Later</button>
+      </div>
     </div>
     <div id="profileLine" class="muted"></div>
   </section>

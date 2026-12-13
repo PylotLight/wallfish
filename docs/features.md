@@ -71,7 +71,7 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
 
 - ✅ Notes: server-persisted notes with shared on-screen keyboard (also used by all text inputs) — OSK is touch-only (never opens for mouse/physical keyboard; real keypress dismisses it), minimisable to its header bar, draggable by the header, closes on outside tap, and can be disabled entirely in Settings → Display (`osk_enabled`). The update banner lifts above the OSK so it never covers it, and Settings → Updates has its own **Update now** button (not just the banner)
 - ✅ Japanese study: daily kanji flip-cards (date-seeded, count configurable), daily kana set, hiragana/katakana chart with romaji, got-it/learning marks (localStorage)
-- ✅ Maps: Google Maps embed search + category chips (no sign-in in embed)
+- ✅ Maps: Google Maps embed search + category chips (no sign-in in embed); the page fills the panel height and **Expand map** covers the whole stage + tries native fullscreen (Esc/Close collapses)
 - ✅ AI search: Perplexity/ChatGPT/Claude/Maps popup windows (Electron persistent-login window; sites refuse iframes)
 - ✅ Chat: Telegram (getUpdates + send) and Discord (bot read/send or webhook send-only) via portal server endpoints; credentials stored server-side only, redacted in state
 - ✅ Voice: push-to-talk (mic → Whisper → deterministic intent → optional Ollama decision model → Kokoro/Piper speech). Wake-word is settings-only for now; ESP32/Wyoming satellite is the future path
@@ -97,7 +97,7 @@ Patterns that recur across the best wall panels, mapped to our stack:
 
 ## Updates & install
 
-- ✅ In-app update check/apply: manifest URL → version compare → SHA256-verified bundle download → portal files replaced → restart required (popup banner + Settings → Updates)
+- ✅ In-app update check/apply: manifest URL → version compare → SHA256-verified bundle download → portal files replaced → restart required (banner *inside* the stage so it shows in fullscreen + Settings → Updates button). Source installs self-update; **binary installs refuse with instructions** (download the linux tarball + `install.sh`) instead of the old silent “copied none” EROFS failure. Binary installs read the on-disk `portal/portal.json` registry + persisted state from the install dir
 - ✅ `scripts/make-bundle.sh` → versioned tarball + `manifest.json` for new-device installs (`INSTALL.md`)
 - 🧪 TV detection: off-by-default TCP probe stub + auto-dim when enabled (parked — needs TV make/model/IP investigation, see architecture)
 

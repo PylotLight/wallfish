@@ -704,6 +704,13 @@ $("#setTvDim")?.addEventListener("change", saveTv);
 $("#setUpdateUrl").addEventListener("change", (e) =>
   postSettings({ update: { manifest_url: e.target.value.trim() } }),
 );
+const saveMqtt = () =>
+  postSettings({
+    mqtt_host: $("#setMqttHost").value.trim() || "mosquitto",
+    mqtt_port: parseInt($("#setMqttPort").value, 10) || 1883,
+  });
+$("#setMqttHost")?.addEventListener("change", saveMqtt);
+$("#setMqttPort")?.addEventListener("change", saveMqtt);
 $("#setUpdateCheck").addEventListener("click", async () => {
   $("#setUpdateStatus").textContent = "Checking…";
   await post("/api/update/check", {});
@@ -1121,6 +1128,8 @@ function applyServerSettings(s) {
     setVal("#setTvDim", st.tv.dim_pct);
   }
   if (st.update) setVal("#setUpdateUrl", st.update.manifest_url);
+  setVal("#setMqttHost", st.mqtt_host);
+  setVal("#setMqttPort", st.mqtt_port);
   if (Array.isArray(st.art_favourites)) {
     artFavourites = new Set(st.art_favourites);
     for (const it of artItems) it.favourite = artFavourites.has(it.url);
@@ -1166,7 +1175,7 @@ function applyServerSettings(s) {
     ust.textContent = !upd.configured
       ? "No update source configured"
       : upd.available
-        ? `v${upd.latest.version} available`
+        ? `v${upd.latest.version} available${s.install_kind === "binary" ? " — binary install: download the linux tarball + install.sh (self-update can't replace the binary)" : ""}`
         : upd.error
           ? `check failed: ${upd.error}`
           : upd.checked_at
@@ -1194,7 +1203,7 @@ async function applyPortalUpdate() {
   const r = await post("/api/update/apply", {});
   const msg = r?.ok
     ? "Updated ✓ — restarting…"
-    : `Update failed: ${r?.error || "see portal log"}`;
+    : `Update failed: ${r?.error || r?.errors?.[0] || "see portal log"}`;
   if (t) t.textContent = msg;
   if (stEl) stEl.textContent = msg;
   for (const b of btns) b.disabled = false;
@@ -1567,6 +1576,32 @@ $("#jpKanjiCards")?.addEventListener("click", (e) => {
 });
 
 // --- Maps (embed) + AI search (popup window; Electron keeps the login session)
+// Expand: cover the whole stage, and try native fullscreen on top of that
+// (fills the browser window too). Esc/fullscreen-exit collapses it back.
+const mapSectionEl = $("#page-app-maps");
+function setMapExpanded(exp: boolean) {
+  mapSectionEl?.classList.toggle("expanded", exp);
+  const b = $("#mapExpandBtn");
+  if (b) b.textContent = exp ? "Close map" : "Expand map";
+}
+$("#mapExpandBtn")?.addEventListener("click", () => {
+  const exp = !mapSectionEl?.classList.contains("expanded");
+  setMapExpanded(exp);
+  if (exp) {
+    try {
+      const p = mapSectionEl.requestFullscreen?.();
+      p?.catch?.(() => {});
+    } catch {}
+  } else if (document.fullscreenElement) {
+    try {
+      const p = document.exitFullscreen();
+      p?.catch?.(() => {});
+    } catch {}
+  }
+});
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement) setMapExpanded(false);
+});
 function searchMaps(q) {
   const frame = $("#mapsFrame");
   if (frame && q)
@@ -2313,7 +2348,13 @@ function organizeSettingsTabs() {
     art: ["#setArtInterval", "#setArtSource", "#setArtOnline"],
     feeds: ["#setWxLabel", "#setNewsFeeds"],
     apps: ["#setStudyCount", "#setWhisperUrl", "#setTgToken"],
-    system: ["#setNight", "#setPresence", "#setTvEnabled", "#setUpdateUrl"],
+    system: [
+      "#setNight",
+      "#setPresence",
+      "#setTvEnabled",
+      "#setMqttHost",
+      "#setUpdateUrl",
+    ],
   };
   const panes: Record<string, HTMLElement> = {};
   for (const name of Object.keys(groups)) {

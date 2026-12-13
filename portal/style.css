@@ -183,6 +183,13 @@ body.dimmed .mode { filter: brightness(.45); }
 .kana-grid { display: grid; grid-template-columns: repeat(10, minmax(0,1fr)); gap: 8px; margin-top: 8px; }
 .kana-cell { padding: 10px 2px; text-align: center; border-radius: 12px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); color: #fff; cursor: pointer; font-size: 22px; }
 .mapframe { width: 100%; height: 52vh; border: 0; border-radius: 18px; background: #111; margin-top: 12px; }
+/* Maps fills the page height; Expand makes it cover the whole stage (and
+   tries native fullscreen so it fills the window in a browser too). */
+.page.fill { display: flex; flex-direction: column; height: 100%; }
+.page.fill .mapframe { flex: 1; min-height: 280px; height: auto; }
+#page-app-maps.expanded { position: absolute; inset: 0; z-index: 45; background: #101218; display: flex; flex-direction: column; padding: 14px 18px; }
+#page-app-maps.expanded .page-title, #page-app-maps.expanded .row, #page-app-maps.expanded .set-note { display: none; }
+#page-app-maps.expanded .mapframe { margin-top: 10px; }
 .chat-messages { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 44vh; padding-right: 4px; }
 .chat-msg { background: rgba(255,255,255,.09); border: 1px solid rgba(255,255,255,.16); border-radius: 16px; padding: 10px 14px; }
 .chat-from { font-weight: 700; opacity: .85; font-size: .85em; }
@@ -200,7 +207,7 @@ body.dimmed .mode { filter: brightness(.45); }
 .osk-key { flex: 1; max-width: 66px; padding: 13px 0; font-size: 18px; border-radius: 12px; background: rgba(255,255,255,.13); border: 1px solid rgba(255,255,255,.24); color: #fff; cursor: pointer; }
 .osk-key.wide { flex: 2.2; max-width: 170px; }
 .osk-key:active { background: color-mix(in srgb, var(--accent, #7ee2a8) 40%, transparent); }
-#updateBanner { position: fixed; left: 50%; transform: translateX(-50%); bottom: 18px; z-index: 80; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; align-items: center; padding: 14px 20px; max-width: 92vw; transition: bottom .25s ease; }
+#updateBanner { position: absolute; left: 50%; transform: translateX(-50%); bottom: 18px; z-index: 80; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; align-items: center; padding: 14px 20px; max-width: 92vw; transition: bottom .25s ease; }
 #updateBanner button { min-height: 44px; padding: 10px 18px; }
 #updateBanner[hidden] { display: none; }
 .voice-btn { width: 118px; height: 118px; border-radius: 50%; display: flex; align-items: center; justify-content: center;

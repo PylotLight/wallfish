@@ -34,9 +34,36 @@ import indexHtmlFile from "./index.html" with { type: "file" };
 import styleCssFile from "./style.css" with { type: "file" };
 
 const APP_DIR = nodePath.dirname(fileURLToPath(import.meta.url));
+// Compiled (bun compile) installs run from a read-only virtual fs: APP_DIR
+// is /$bunfs/... there, so on-disk paths must be resolved separately (the
+// install dir's portal/ folder, found via cwd or the executable location).
+const IS_BINARY = APP_DIR.includes("$bunfs");
+function diskPortalDir(): string {
+  const exeDir = nodePath.dirname(process.execPath);
+  const cands = [
+    APP_DIR,
+    nodePath.join(process.cwd(), "portal"),
+    process.cwd(),
+    nodePath.join(exeDir, "portal"),
+    exeDir,
+  ];
+  for (const d of cands) {
+    if (d.includes("$bunfs")) continue;
+    try {
+      if (
+        existsSync(nodePath.join(d, "portal.json")) ||
+        existsSync(nodePath.join(d, "server.ts"))
+      )
+        return d;
+    } catch {}
+  }
+  return APP_DIR;
+}
+const DISK_PORTAL_DIR = diskPortalDir();
 const ART_DIR = process.env.ART_DIR || "/art";
-const MQTT_HOST = process.env.MQTT_HOST || "mosquitto";
-const MQTT_PORT = Number(process.env.MQTT_PORT || "1883");
+// Mutable: Settings can repoint the broker at runtime (reconnects).
+let mqttHost = process.env.MQTT_HOST || "mosquitto";
+let mqttPort = Number(process.env.MQTT_PORT || "1883");
 const PORT = Number(process.env.PORT || "8080");
 
 interface Device {
@@ -107,10 +134,15 @@ interface PortalConfig {
 
 function loadConfig(): PortalConfig {
   try {
-    const p =
-      process.env.WALL_PORTAL_CONFIG || nodePath.join(APP_DIR, "portal.json");
-    if (existsSync(p))
-      return JSON.parse(readFileSync(p, "utf8")) as PortalConfig;
+    const candidates = [
+      process.env.WALL_PORTAL_CONFIG || "",
+      nodePath.join(APP_DIR, "portal.json"),
+      nodePath.join(DISK_PORTAL_DIR, "portal.json"),
+    ];
+    for (const p of candidates) {
+      if (p && existsSync(p))
+        return JSON.parse(readFileSync(p, "utf8")) as PortalConfig;
+    }
   } catch {
     /* fall through to bundled */
   }
@@ -186,7 +218,8 @@ const state = {
 };
 // Persisted settings (device/UI config survives restarts where writable).
 const SETTINGS_FILE =
-  process.env.PORTAL_STATE_FILE || nodePath.join(APP_DIR, "portal-state.json");
+  process.env.PORTAL_STATE_FILE ||
+  nodePath.join(DISK_PORTAL_DIR, "portal-state.json");
 interface Settings {
   idle_seconds: number;
   art_interval_seconds: number;
@@ -194,6 +227,8 @@ interface Settings {
   art_favourites: string[];
   news_enabled: boolean;
   osk_enabled: boolean;
+  mqtt_host: string;
+  mqtt_port: number;
   weather_enabled: boolean;
   clock_24h: boolean;
   ui_density: string;
@@ -264,6 +299,8 @@ const settings: Settings = {
   art_favourites: [],
   news_enabled: false,
   osk_enabled: true,
+  mqtt_host: process.env.MQTT_HOST || "mosquitto",
+  mqtt_port: Number(process.env.MQTT_PORT || "1883"),
   weather_enabled: true,
   clock_24h: false,
   ui_density: "comfortable",
@@ -453,6 +490,10 @@ function mergeSettings(p: any): void {
   }
   if (p.update && typeof p.update.manifest_url === "string")
     settings.update.manifest_url = p.update.manifest_url.trim();
+  if (typeof p.mqtt_host === "string" && p.mqtt_host.trim())
+    settings.mqtt_host = p.mqtt_host.trim().slice(0, 64);
+  if (p.mqtt_port !== undefined)
+    settings.mqtt_port = clamp(p.mqtt_port, 1, 65535, settings.mqtt_port);
   if (p.voice && typeof p.voice === "object") {
     for (const k of Object.keys(
       settings.voice,
@@ -462,6 +503,9 @@ function mergeSettings(p: any): void {
   }
 }
 mergeSettings(persistedSettings.settings || {});
+// Persisted broker settings win over the launch environment.
+mqttHost = settings.mqtt_host;
+mqttPort = settings.mqtt_port;
 if (persistedSettings.idle_seconds)
   settings.idle_seconds = Math.max(
     5,
@@ -758,7 +802,7 @@ class Mqtt {
         Buffer.from([(cid.length >> 8) & 0xff, cid.length & 0xff]),
         cid,
       ]);
-      const s = net.createConnection(MQTT_PORT, MQTT_HOST);
+      const s = net.createConnection(mqttPort, mqttHost);
       s.on("error", () => {});
       s.write(mqttPacket(0x10, varPart));
       const t = setTimeout(() => {
@@ -778,6 +822,15 @@ class Mqtt {
       logMqttFail(e, topic);
       return false;
     }
+  }
+
+  reconnect(): void {
+    // Force the run loop's next iteration to dial mqttHost/mqttPort afresh.
+    this.connected = false;
+    try {
+      this.sock?.destroy();
+    } catch {}
+    this.sock = null;
   }
 
   async runLoop(): Promise<void> {
@@ -809,7 +862,7 @@ class Mqtt {
 
   private connectOnce(): Promise<void> {
     return new Promise((resolve, reject) => {
-      const sock = net.createConnection(MQTT_PORT, MQTT_HOST);
+      const sock = net.createConnection(mqttPort, mqttHost);
       this.sock = sock;
       this.buf = Buffer.alloc(0);
       const timer = setTimeout(
@@ -1813,6 +1866,9 @@ function publicState(): any {
     mqtt_connected: mqtt.connected,
     art_interval_seconds: artIntervalSeconds,
     settings_writable: settingsWritable,
+    install_kind: IS_BINARY ? "binary" : "source",
+    mqtt_host: mqttHost,
+    mqtt_port: mqttPort,
     demo: DEMO,
     settings: publicSettings(),
     tv_on: tvOn,
@@ -2219,6 +2275,12 @@ async function handlePost(path: string, req: Request): Promise<Response> {
     if (patch.news_feeds) void fetchNews();
     if (patch.weather_location) void fetchWeather();
     if (patch.tv) void tvProbeTick();
+    if (settings.mqtt_host !== mqttHost || settings.mqtt_port !== mqttPort) {
+      mqttHost = settings.mqtt_host;
+      mqttPort = settings.mqtt_port;
+      mqtt.reconnect();
+      logEvent(`MQTT broker -> ${mqttHost}:${mqttPort} (reconnecting)`);
+    }
     logEvent(`settings updated: ${Object.keys(patch).join(",")}`);
     return jsonRes(publicState());
   } else if (path === "/api/notes") {
@@ -2320,6 +2382,16 @@ async function handlePost(path: string, req: Request): Promise<Response> {
         ok: false,
         error: "no update manifest/tarball configured",
       });
+    if (IS_BINARY) {
+      // A compiled binary cannot replace itself (its files live on a
+      // read-only virtual fs — every copy fails EROFS, hence "copied none").
+      // Point at the supported path instead of half-applying.
+      const msg =
+        "Binary install: self-update can't replace the running binary. Download the new linux tarball (wall-portal-vX-linux-<arch>.tar.gz) from GitHub Releases, run `sudo ./install.sh`, and restart the wall-portal service — registry and state are preserved.";
+      updateState.error = msg;
+      logEvent(`update refused on binary install: ${msg}`);
+      return jsonRes({ ok: false, error: msg, install_kind: "binary" });
+    }
     updateState.applying = true;
     try {
       const tarballUrl = new URL(
@@ -2350,7 +2422,7 @@ async function handlePost(path: string, req: Request): Promise<Response> {
       ]) {
         const src = nodePath.join(dir, "portal", f);
         if (!existsSync(src)) continue;
-        const dest = nodePath.join(APP_DIR, f);
+        const dest = nodePath.join(DISK_PORTAL_DIR, f);
         // Never overwrite the live device registry with the bundle's example.
         if (f === "portal.json" && existsSync(dest)) {
           skipped.push(f);
@@ -2363,16 +2435,24 @@ async function handlePost(path: string, req: Request): Promise<Response> {
           errors.push(`${f}: ${e}`);
         }
       }
-      logEvent(
-        `update applied (${VERSION} -> ${man.version}): copied ${copied.join(",") || "none"}`,
-      );
+      const failMsg = copied.length
+        ? ""
+        : `No files were copied (${errors[0] || "nothing to copy — bundle has no portal/ files?"})`;
+      if (copied.length)
+        logEvent(
+          `update applied (${VERSION} -> ${man.version}): copied ${copied.join(",")}${skipped.length ? `, skipped ${skipped.join(",")}` : ""}`,
+        );
+      else logEvent(`update FAILED (no files copied): ${errors.join("; ")}`);
       return jsonRes({
         ok: copied.length > 0,
+        error: failMsg || undefined,
         copied,
         skipped,
         errors,
         restart_required: true,
-        note: "Portal files updated (your portal.json registry was preserved). Restart the server/Electron shell to run the new version (cluster: roll the deployment).",
+        note: copied.length
+          ? "Portal files updated (your portal.json registry was preserved). Restart the server/Electron shell to run the new version (cluster: roll the deployment)."
+          : "Nothing was updated. See error above (server log has details).",
       });
     } catch (e) {
       updateState.error = String(e);

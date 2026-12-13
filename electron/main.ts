@@ -384,6 +384,27 @@ function createWindow(): BrowserWindow {
             console.log(`[shot] wrote ${voicePath}`);
           }
         }
+        // Maps: fills the page height; Expand covers the stage.
+        await (win as BrowserWindow).webContents.executeJavaScript(
+          "location.hash = '#/app-maps'",
+        );
+        await new Promise((r) => setTimeout(r, 2500));
+        const imgMaps = await (win as BrowserWindow).webContents.capturePage();
+        const mapsPath = `${SHOT_PREFIX}-maps.png`;
+        fs.writeFileSync(mapsPath, imgMaps.toPNG());
+        console.log(`[shot] wrote ${mapsPath}`);
+        await (win as BrowserWindow).webContents.executeJavaScript(
+          "document.querySelector('#mapExpandBtn')?.click()",
+        );
+        await new Promise((r) => setTimeout(r, 1800));
+        const imgMapsX = await (win as BrowserWindow).webContents.capturePage();
+        const mapsXPath = `${SHOT_PREFIX}-maps-expanded.png`;
+        fs.writeFileSync(mapsXPath, imgMapsX.toPNG());
+        console.log(`[shot] wrote ${mapsXPath}`);
+        await (win as BrowserWindow).webContents.executeJavaScript(
+          "document.querySelector('#mapExpandBtn')?.click()",
+        );
+        await new Promise((r) => setTimeout(r, 700));
         // On-screen keyboard: touch-tap a field opens it, Minimise collapses
         // it to the header bar, and the header drags it around the stage.
         await (win as BrowserWindow).webContents.executeJavaScript(
