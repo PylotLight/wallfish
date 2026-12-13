@@ -21,16 +21,46 @@ prices are AUD as quoted there (Dec 2026 snapshots) — re-check before buying.
   (try on, fall back `WALL_DISABLE_GPU=1`), PSS memory, thermals in the
   enclosure, Wi-Fi stability (2.4/5 GHz), `wlopm` blank/unblank support.
 
-## Display: 32″ class (shortlist)
+## Display: 32″ touch IPS (lock-down shortlist, updated 2026-12-13)
 
-Commercial 32″ open-frame touch (Elo 3243L / ViewSonic TD3207) runs
-AU$1,800–2,100+ and ~58 mm thick — the reference, not the plan.
+Criteria, in order: true IPS (glancing-angle colour stability across a room),
+PCAP touch that is **USB HID** (Linux `hid-multitouch`, no vendor driver),
+dumb-display architecture (our Radxa/mini-PC owns compute + power policy),
+and a power-off path we control. Full research + Amazon-chat fact-check:
+[research-log.md](research-log.md) (2026-12-13 entry).
 
-| Route | What | Indicative cost | Watch-outs |
-|---|---|---|---|
-| **A (preferred)** | AliExpress 32″ ultra-thin open-frame PCAP touch monitor (TouchWo/GreenTouch/Prechen class) | AU$450–600 shipped | Confirm with seller *before* paying: true IPS (ask panel part no.), side/rear-facing ports, **DDC/CI support** (else USB relay on 12V line for night blanking) |
-| **B** | Local ultra-thin 32″ 1080p IPS VESA monitor (AU$220–280) + 32″ USB IR touch frame (AU$140–170) on VHB tape | AU$400–480 total | IR adds depth/parallax + needs ≥0.25″ bezel lip; local warranty + guaranteed DDC/CI are the wins |
-| Reference | Elo 4304L 43″ PCAP (US$2,210–2,271, FHD, 50W) | — | 51 ppi at 43″ FHD is soft up close; 24/7-rated |
+| Candidate | Panel | Touch / Linux | Power control | Price snapshot | Verdict |
+|---|---|---|---|---|---|
+| **Beetronics 32TS7M** (beetronics.com) | IPS-LCD FHD, 350 nit (min 1), 1200:1, 178° | PCAP 10-pt, **USB HID-compliant, Linux stated by mfr** | 35 W on / 0.4 W standby, auto-on at power, external dimmer + IR remote accessories; DDC/CI unlisted → PSU smart-plug blanking | US$919 + landed shipping/TBC; 2-yr warranty, 24/7-rated | **Tier 1** — the only candidate with mfr-confirmed IPS + HID + published power. Buy-once option; confirm AU landed cost first |
+| **JEESTON 32″ FHD IPS** (Amazon AU `B0H8SWJRF5`) | IPS per title, FHD, ~300 nit claimed | PCAP 10-pt USB; HID/driverless expected, verify IC | **No CEC evidence anywhere**; DDC/CI, IR codes, auto-on-after-PSU all TBC via seller | AU$788, Amazon AU returns | **Tier 1 if seller confirms** panel part no. + touch IC + a power path. Easiest buy/return in AU |
+| **ADM LISS-WM-32-PC** (shop.admtech.com.au) | 1080p, 350 cd/m², substrate unstated | PCAP 10-pt, HDMI AD board; HID TBC | TBC | AU$772.63 + shipping, **made-to-order 8 weeks** | Tier 2 — local AU support is real, but needs datasheet answers (IPS? viewing angle? watts? VESA? DDC/CI?) |
+| **GreenTouch GT-TM-3202C-CTW-HD** (Amazon `B08NV7WKCZ`) | LCD (substrate unstated), FHD, 1200:1, glossy front | PCAP G+G 10-pt USB, driverless on Windows (Linux HID verify) | TBC | US$913 Amazon US; AliExpress same-class ~US$381+ship; AU price TBC | Tier 2/3 — proven reviewed hardware, IK08/IP65-ish front; glossy reflections are the art-display con |
+| AliExpress open-frame route A (TouchWo/Prechen class) | Ask panel part no. | Ask touch IC | Ask DDC/CI | AU$450–600 shipped | Tier 3 — cheapest, most seller-dependent |
+| Fallback: **Pisichen 27″ QHD** (`B0G5PP1PMV`) | 27″ IPS 2560×1440 (~109 ppi vs 69 ppi at 32″ FHD) | 10-pt USB-C/HDMI/DP | TBC; check VESA (sibling-model reviews report non-standard circular mount) | ~AU$370 | If 32″ FHD looks too soft after the 267 ppi Surface: sharper and cheaper, smaller wall presence |
+
+**Deliberately not shortlisted:** Android all-in-one 32″ panels (Generic
+`B0G2LNQ134` RK3576/Android 14, ~AU$889–929; JEESTON Android, ~AU$919).
+They duplicate the Radxa/Cage computer with a signage OS we then fight:
+power/display control becomes whatever their Android APIs allow, and the
+portal's blank-on-absence policy stops being authoritative. Fine as
+standalone kiosks; wrong shape for this build.
+
+**Reference shelf** (quality bars, not plans): iiyama ProLite TF3215MC-B2
+(31.5″ **VA** — retailer "IPS" claims are wrong — 500 cd/m², 3000:1, 30-pt
+PCAP, £642 ex VAT, AU availability poor); Faytech 32″ capacitive (US$1,633+,
+notable anti-reflective etched-glass options); ALOGIC Clarity 6K Touch
+(6016×3384 IPS, ~AU$2.6k — art-quality king, but 6K/scaling on an RK3566 is
+overkill and touch is marketed for Win/macOS); Elo 3243L-class commercial
+(AU$1,800–2,100+).
+
+Power-off reality check: HDMI-CEC is a *TV* feature — most PCAP signage
+monitors simply don't implement it (the Amazon chat's "control it via CEC"
+claim for the JEESTON has no evidence behind it; the chat itself retracts
+it). Ranked blanking paths for any candidate: **(1)** smart plug / USB relay
+on the PSU brick + confirmed auto-on (works everywhere, standby ~0.4 W),
+**(2)** DDC/CI via `ddcutil` (the Electron shell already executes display
+commands), (3) IR blaster. Touch "response time" marketing (5 ms vs 30 ms
+in the JEESTON listings) is panel GtG noise for a kiosk — ignore it.
 
 Frame TVs (Samsung Frame 43″+, Hisense CanvasTV, TCL NXTFRAME) remain the
 best *art* hardware (matte 4K, flush mount, sensors) but have **no touch** —
@@ -98,3 +128,6 @@ touch regressions on 7.0.x, no S0ix) and rollback:
 4. Touch controller: USB HID, works in Linux without vendor driver?
 5. Resolution/refresh at 1080p60 over micro-HDMI from RK3566?
 6. Returns/warranty path from AU, and a spare-panel plan if the model vanishes?
+7. Touch controller IC + USB HID multitouch descriptor (Linux without vendor driver)?
+8. Power path in writing: DDC/CI? CEC? IR codes? Auto-on after PSU restore? (CEC assumed *absent* unless proven)
+9. Matte/anti-reflective front option? (glossy PCAP at 32″ reflects windows across the room — the art-quality tax)

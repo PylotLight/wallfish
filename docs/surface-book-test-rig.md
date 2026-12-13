@@ -250,10 +250,56 @@ kernel **7.2.2**; the working system "needs massive upgrades". Findings:
   for touch, with the same pinning discipline). Revisit only if Fedora
   kernel updates stay broken after the initramfs diagnosis, or if the
   Hyprland workflow is preferred for daily use.
+- **Omarchy attempt plan (2026-12-13) — tested SB1 recipe exists.** A
+  detailed public record (gist by MisterJimson, "Omarchy on Surface Book
+  1") proves SB1 + Omarchy 4.0.4 + **linux-surface 6.19.8-arch1-3** +
+  iptsd 3.1.0 with working touch/Wi-Fi/keyboard/touchpad/batteries.
+  That kernel (6.x, pre-#2150-regression) is the point: the Fedora path
+  is stuck on a 7.3.4 initramfs failure, 7.0.x broke IPTS touch, and
+  7.3.6 freezes SB1 (#2434) — Omarchy's rolling repo would happily drag
+  us onto 7.3.6, so pin deliberately:
+  1. Install Omarchy 4.6.1 (current; LUKS always-on — unlock docked/USB
+     keyboard; Secure Boot off for the rig, see Omarchy section above).
+  2. Add the signed linux-surface Arch repo (wiki script
+     `setup-surface.sh`, key fingerprint `87DEFA4AB94A99A4C8C3112556C464BAAC421453`)
+     — but install the **pinned 6.19.8-3** packages from the GitHub
+     release `arch-6.19.8-3` (the repo itself now serves only 7.3.6-1;
+     iptsd 3.1.1 + firmware can come from the repo):
+     `pacman -U` the release `linux-surface-6.19.8.arch1-3` +
+     `linux-surface-headers` tarballs, then
+     `pacman -S iptsd linux-firmware-marvell surface-ipts-firmware`.
+  3. `IgnorePkg = linux-surface linux-surface-headers` in
+     `/etc/pacman.conf`; blacklist nouveau (`modprobe.blacklist=nouveau,nvidiafb`
+     via the Omarchy/Limine cmdline mechanism — **skip the gist's dGPU
+     enable service entirely**, Intel-only is the rig plan).
+  4. Rebuild boot images for the surface kernel (4.6 uses
+     systemd-boot/UKI + Limine tooling differs from the gist's 4.0.4 —
+     verify with `loaderctl`/the Omarchy kernel tooling on device),
+     keep the stock Omarchy kernel selectable as fallback, reboot.
+  5. Verify: `uname -r` shows `6.19.8…surface`, `systemctl status iptsd`,
+     touch + multitouch gestures in Hyprland (iptsd starts via udev;
+     instance name varies — don't hardcode `hidraw2`).
+  6. Panel test in Hyprland: windowed Electron first, then fullscreen
+     autostart with `monitor=eDP-1,3000x2000@60,auto,2` (200% at 267 ppi)
+     and an Electron fullscreen window rule. (The `mrjamesmyers/omarchy-surface`
+     helpers do **not** cover IPTS/SB1 — they say so themselves; the gist
+     recipe above is the SB1 path.)
+  7. Collect diagnostics *before* filing anything upstream:
+     `uname -r`, `pacman -Q linux-surface iptsd linux-omarchy`,
+     `journalctl -b -u iptsd`, `lsmod | grep ipts`,
+     `grep -i ipt /proc/bus/input/devices`, plus lock-screen test with a
+     USB HID device attached (iptsd #229 hidraw-probe stall check).
+  Upstream filing targets if reproduced: omarchy opt-in surface support
+  (PR #7857 / issue #12136), iptsd #229, linux-surface #2434/#2150
+  (with logs). File from the device session with real logs attached —
+  speculative issues without them just add noise.
 
 ## References
 
 - linux-surface wiki: Installation & Setup, Surface Book page, Supported Devices/Features matrix
 - [electron/README.md](../electron/README.md) — shell, Cage autostart, blanking commands
 - Issues: #2150 (IPTS touch regression on 7.0.x), #2434 (nouveau freeze on 7.3.6), #1023 (SB1 detach/EC), #93 (SB1 EC/dGPU power)
+- Tested SB1+Omarchy recipe: https://gist.github.com/MisterJimson/971ed5f03bb9a90568ed4fe480dd9c76 (6.19.8 surface kernel + iptsd 3.1.0, Omarchy 4.0.4)
+- Pinned Arch packages: https://github.com/linux-surface/linux-surface/releases/tag/arch-6.19.8-3 (repo now serves only 7.3.6-1)
+- Omarchy surface tracking: PR #7857 (opt-in install step), issue #12136; iptsd hidraw-probe stall: linux-surface/iptsd#229
 - Fedora 45 7.3.4 RPMs: https://github.com/linux-surface/linux-surface/releases/tag/fedora-45-7.3.4-1

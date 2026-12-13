@@ -255,3 +255,101 @@ Image generation reality check: ComfyUI on a ≥8 GB VRAM NVIDIA card does
 SDXL ~8 s warm (3090 measured), Flux fp8 ~80 s warm on 12 GB. None of our
 current hardware (Radxa, Surface Book 1, cluster node — no GPU visible)
 qualifies; parked behind a NAS GPU future purchase.
+
+## Update 2026-12-13 — locking down the 32″ display (+ Omarchy/SB1 findings)
+
+User-supplied candidates (stored here): ADM LISS-WM-32-PC
+(shop.admtech.com.au/ADM-LISS-WM-32-PC), Amazon AU `B0H8SWJRF5` (JEESTON
+32″ FHD IPS monitor), `B08NV7WKCZ` (GreenTouch 32″ open-frame), plus the
+on-site Amazon chat transcript. Distilled shortlist lives in
+[hardware.md](hardware.md); raw findings:
+
+**Verified from primary listings/manufacturer pages:**
+- **ADM-LISS-WM-32-PC** — AU$772.63, made-to-order (8-wk lead): 32″
+  1920×1080, 350 cd/m², PCAP 10-pt, toughened glass, wall-mount, HDMI AD
+  board. Panel substrate, viewing angles, power draw, VESA and touch
+  controller are *not* in the listing (series datasheet PDF text is
+  font-subsetted; snippet shows 850×… carton dims, 8/11.5 kg). AU support
+  (ADM Systems, Dingley VIC) is the differentiator — questions before money.
+- **JEESTON `B0H8SWJRF5`** — AU$788 Amazon AU, "32-inch FHD IPS
+  Touchscreen Monitor" (HDMI/VGA/USB class). Jestone (jestone.cn, Shenzhen)
+  is a real touch OEM; their own 32″ pages are mostly Android tablets
+  (IPS FHD confirmed there), the dumb-monitor SKU is Amazon-only docs.
+  Touch response appears as both 5 ms and 30 ms across listing artifacts —
+  GtG noise, ignore for a kiosk. **No CEC mention anywhere** (see chat
+  fact-check below).
+- **GreenTouch `B08NV7WKCZ`** = GT-TM-3202C-CTW-HD: open-frame LCD
+  (substrate unstated; 1200:1 contrast rules out cheap TN), FHD, PCAP G+G
+  10-pt over USB (driverless/immediate on Windows 11 in the ecran.net
+  test), HDMI+VGA+DVI, 748×450×66 mm, 8 kg, 3 mm toughened glass IK08,
+  front-seal IP65-ish. Cons from the test: glossy reflections, price
+  (€1,021 FR / US$913 Amazon US; Alibaba same-class metal 32″ ≈ US$381+) —
+  AU Amazon price not captured (Amazon AU returns 503 to fetchers).
+- **Beetronics 32TS7M** (new find, beetronics.com) — US$919: native FHD
+  **IPS-LCD**, 350 nit (min 1 nit), 1200:1, 178°, PCAP 10-pt **USB
+  HID-compliant with Linux explicitly supported**, HDMI/DP/USB-C/VGA,
+  VESA 100 + flush strips, 745×440×46 mm, IP65 front/IK08, 35 W on /
+  0.4 W standby, auto-on, external dimmer + IR-remote accessories,
+  24/7 MTBF 50k, 2-yr warranty. The spec-sheet adult in the room — pending
+  only AU landed cost.
+- **iiyama TF3215MC-B2** — official spec is **VA** (500 cd/m², 460 with
+  touch, 3000:1, 30-pt PCAP, open frame 739×434×61 mm, 10 kg; £642 ex VAT
+  UK). Several retailers wrongly copy "IPS". Good dark-room contrast,
+  weaker glancing angles than IPS.
+- **Faytech 32″ capacitive** (FT32TMBCAPOB et al.) — US$1,633+, variants to
+  1000 cd/m², optically-bonded and **anti-reflective etched cover-glass**
+  options (the art-relevant feature money buys here).
+- **ALOGIC Clarity 6K Touch** — real product (chat was right): 6016×3384
+  IPS 216 ppi 10-pt, USB-C PD. ~AU$2.6k, desk monitor, touch marketed for
+  Win/macOS; 6K on RK3566/Cage is scaling pain for zero art benefit at
+  wall distance.
+- **Pisichen 27″** (`B0G5PP1PMV`, ~AU$370) — 27″ QHD IPS 100 Hz 10-pt:
+  109 ppi fallback; sibling 4K model reviews warn the mount is a circular
+  inset, not standard VESA — verify before wall plans.
+
+**Amazon-chat fact-check (the pasted transcript):** the site assistant
+contradicts itself repeatedly and must not be treated as a source —
+"30 ms vs 5 ms" touch response (both quoted); the Generic Android
+`B0G2LNQ134` is "LCD not IPS" then "confirmed IPS" (listing title *does*
+say IPS, 300 cd/m², RK3576, WiFi 6 + Ethernet, HDMI-in — call it
+IPS-claimed); "2 ms touch response" marketing; prices drift ($889 vs
+$929 OzBargain). Worst: "control power via HDMI-CEC" for the JEESTON —
+asserted confidently, then on direct questioning admitted the product
+page never mentions CEC. CEC is a TV feature; signage PCAP monitors
+generally lack it. Realistic power paths: PSU smart-plug + auto-on,
+DDC/CI (`ddcutil`), IR. The chat's one solid point, which the user made:
+touch latency is irrelevant for a kiosk; panel quality + verified
+Linux HID + a controllable power path are the whole game.
+
+**Android all-in-ones** (Generic `B0G2LNQ134`, JEESTON Android 32″
+~AU$919): rejected for this build — duplicate compute whose OS stands
+between the portal and display power policy (distilled rationale in
+hardware.md).
+
+**Omarchy on Surface Book 1 — concrete, tested recipe found:** a detailed
+gist record ("Omarchy on Surface Book 1", MisterJimson) documents a
+working SB1 (i7-6600U/16 GB/Performance Base) on Omarchy 4.0.4 +
+**linux-surface 6.19.8-arch1-3** + iptsd 3.1.0: touch, Wi-Fi (Marvell),
+keyboard/touchpad and both batteries working. Recipe: stock Omarchy
+install (LUKS, Limine on 4.0.4), then linux-surface's Arch
+`setup-surface.sh` (adds signed repo `pkg.surfacelinux.com/arch`, key
+fingerprint `87DEFA4A…C421453`, installs kernel+headers+iptsd+Marvell
+firmware, `limine-mkinitcpio linux-surface`), keep the Omarchy kernel as
+fallback. **Pinning is the trap:** the Arch repo today serves only
+linux-surface **7.3.6-1** (the SB1 freeze kernel, #2434) + iptsd 3.1.1;
+the proven 6.19.8-3 Arch packages survive as GitHub release assets
+(`arch-6.19.8-3`, also SourceForge mirror) — install those file URLs
+directly and `IgnorePkg` them, exactly mirroring the Fedora 7.3.4 pin
+strategy. We do **not** need the gist's dGPU half (nvidia-580xx DKMS +
+PCIe pm flags + `surface-dgpu-enable` service via MSHW0041 `dgpu_power`):
+blacklist nouveau and run Intel-only, as in the Fedora plan. Omarchy
+4.6.1 is current (Dec 2026; stock kernel 7.3.6-17, systemd-boot +
+Secure Boot signing — gist was Limine/4.0.4, so boot-entry commands
+differ; verify on device). The `mrjamesmyers/omarchy-surface` repo
+(touch-doctor/OSK/rotation helpers) explicitly does **not** cover IPTS
+models like SB1 — useful concepts, not the SB1 path. Upstream filing
+candidates if the attempt reproduces them: omarchy opt-in-surface
+install support (#7857 PR / #12136), iptsd #229 (udev hidraw probing
+stalling enumeration/locking the lock screen — also relevant to our
+*final* USB-HID panel touch), and linux-surface #2434/#2150 updates with
+logs. Full attempt plan added to surface-book-test-rig.md.
