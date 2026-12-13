@@ -1,4 +1,4 @@
-# Installing Wall Portal on a new device
+# Installing WallFish on a new device
 
 Two supported shapes: **thin client** (Electron shell on the device, portal
 server centrally on the cluster) and **standalone** (Electron + embedded
@@ -6,7 +6,7 @@ portal server on the same device). Pick after the first smoke test.
 
 ## Option 0 — Linux appliance package (server binary + systemd)
 
-From a [GitHub Release](https://github.com/PylotLight/wall-portal/releases)
+From a [GitHub Release](https://github.com/PylotLight/wallfish/releases)
 (`wall-portal-v<X.Y.Z>-linux-x64.tar.gz` or `-linux-arm64.tar.gz`), or build
 one locally with `./scripts/package-linux.sh`:
 
@@ -61,7 +61,7 @@ folder (`portal/`) next to `electron/`; no Python anywhere.
 ## Updating
 
 - **In-app:** Settings → Updates → set the manifest URL (a release publish
-  provides one: `https://github.com/PylotLight/wall-portal/releases/latest/download/manifest.json`,
+  provides one: `https://github.com/PylotLight/wallfish/releases/latest/download/manifest.json`,
   or serve `dist/manifest.json` + tarball from any static host), *Check now*,
   then *Update now* from the popup banner. The apply step verifies the bundle
   SHA256, copies updated portal files (your `portal.json` registry is

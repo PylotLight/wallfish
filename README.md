@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/assets/logo.svg" width="112" alt="Wall Portal logo">
+  <img src="docs/assets/logo.svg" width="112" alt="WallFish logo">
 </p>
 
-<h1 align="center">Wall Portal</h1>
+<h1 align="center">WallFish</h1>
 
 <p align="center">
   <strong>Art when idle. Controls on tap.</strong><br>
@@ -11,8 +11,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/PylotLight/wall-portal/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/PylotLight/wall-portal/ci.yml?style=for-the-badge" alt="CI status"></a>
-  <a href="https://github.com/PylotLight/wall-portal/releases"><img src="https://img.shields.io/github/v/release/PylotLight/wall-portal?style=for-the-badge" alt="Latest release"></a>
+  <a href="https://github.com/PylotLight/wallfish/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/PylotLight/wallfish/ci.yml?style=for-the-badge" alt="CI status"></a>
+  <a href="https://github.com/PylotLight/wallfish/releases"><img src="https://img.shields.io/github/v/release/PylotLight/wallfish?style=for-the-badge" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Pure%20Bun%20%2B%20TypeScript-zero%20deps%20(server)-000000?style=for-the-badge" alt="Pure Bun + TypeScript, zero server dependencies">
 </p>
@@ -59,7 +59,7 @@
 Prebuilt server binary + systemd service, x64 or arm64:
 
 ```bash
-# from https://github.com/PylotLight/wall-portal/releases — pick your arch:
+# from https://github.com/PylotLight/wallfish/releases — pick your arch:
 tar -xzf wall-portal-v<X.Y.Z>-linux-x64.tar.gz
 cd wall-portal-v<X.Y.Z>-linux-x64
 sudo ./install.sh      # /opt/wall-portal + systemd unit; state in /var/lib/wall-portal
@@ -71,7 +71,7 @@ Then edit `/opt/wall-portal/portal/portal.json` with your devices (your lights' 
 ### Option 2 — Run from source (Bun canary)
 
 ```bash
-git clone https://github.com/PylotLight/wall-portal.git && cd wall-portal
+git clone https://github.com/PylotLight/wallfish.git && cd wallfish
 cp portal/portal.json portal/portal.local.json   # your real device registry (gitignored)
 ART_DIR=$PWD/art PORT=18081 MQTT_HOST=192.168.1.10 \
   WALL_PORTAL_CONFIG=$PWD/portal/portal.local.json \
