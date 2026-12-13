@@ -94,6 +94,8 @@ const ICON_PATHS = {
   sparkles:
     '<path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 19v3"/>',
+  heart:
+    '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
   dot: '<circle cx="12" cy="12" r="3.2"/>',
 };
 function iconSvg(name) {
@@ -208,6 +210,8 @@ function applyPresenceUI(on) {
 // --- touch: first tap on art shows the overlay; second tap goes to controls.
 // Server stays in art mode for overlay taps (intent:"overlay"); only the
 // controls intent switches mode. Overlay auto-hides after the configured idle.
+// (A QUICK second tap — double-tap — favourites the piece instead; that is
+// intercepted in the gesture handler below before onTouch is reached.)
 let overlayShown = false;
 let overlayTimer: ReturnType<typeof setTimeout> | null = null;
 function showOverlay() {
@@ -785,22 +789,118 @@ function renderProfile() {
 // Art slideshow (interval is server-configured; restarted when it changes)
 let artTimer: any = null;
 let artIntervalSec = 8;
-function advanceArt() {
+function showArtAt(idx: number) {
   if (!artItems.length) return;
+  const n = artItems.length;
+  artIdx = ((idx % n) + n) % n;
   const a = $("#artA"),
     b = $("#artB");
-  artIdx = (artIdx + 1) % artItems.length;
   const front = artFront ? a : b,
     back = artFront ? b : a;
   back.src = artItems[artIdx].url;
+  let swapped = false;
   const swap = () => {
+    if (swapped) return;
+    swapped = true;
     back.classList.add("show");
     front.classList.remove("show");
+    updateArtFavUI();
   };
   back.onload = swap;
   setTimeout(swap, 800);
   artFront = !artFront;
+  restartArtTimer();
+  // Preload neighbours so sideways swipes feel instant.
+  for (const j of [artIdx + 1, artIdx - 1]) {
+    const it = artItems[((j % n) + n) % n];
+    if (it && it !== artItems[artIdx]) {
+      const im = new Image();
+      im.src = it.url;
+    }
+  }
 }
+function advanceArt() {
+  showArtAt(artIdx + 1);
+}
+function stepArt(dir: number) {
+  if (artItems.length < 2) return;
+  lastArtTap = null;
+  hideOverlay();
+  showArtAt(artIdx + dir);
+  try {
+    (window as any).kioskAPI?.touch?.("swipe-art");
+  } catch {}
+  post("/api/touch", { source: "swipe-art", intent: "overlay" });
+}
+
+// Favourite artwork: server-persisted URLs (settings.art_favourites), toggled
+// by double-tap on the art or the overlay ♥ button. "Favourites only" art
+// source cycles just these pieces.
+let artFavourites = new Set<string>();
+let artFavToastTimer: any = null;
+let lastArtTap: any = null;
+function currentArtItem(): any {
+  return artItems[artIdx] || null;
+}
+function isFavourite(item: any): boolean {
+  return Boolean(
+    item && (item.favourite || (item.url && artFavourites.has(item.url))),
+  );
+}
+function updateArtFavUI() {
+  const fav = isFavourite(currentArtItem());
+  const chip = $("#artFav");
+  if (chip) {
+    chip.hidden = !fav;
+    if (fav) chip.innerHTML = `${iconSvg("heart")}<span>Favourite</span>`;
+  }
+  const btn = $("#artFavBtn");
+  if (btn) {
+    btn.classList.toggle("on", fav);
+    btn.innerHTML = `${iconSvg("heart")}<span>${fav ? "Favourited" : "Favourite"}</span>`;
+  }
+}
+function showArtFavToast(fav: boolean) {
+  const t = $("#artFavToast");
+  if (!t) return;
+  t.innerHTML = `${iconSvg("heart")}<span>${fav ? "Favourited" : "Removed from favourites"}</span>`;
+  t.hidden = false;
+  requestAnimationFrame(() => t.classList.add("show"));
+  if (artFavToastTimer) clearTimeout(artFavToastTimer);
+  artFavToastTimer = setTimeout(() => {
+    t.classList.remove("show");
+    setTimeout(() => {
+      t.hidden = true;
+    }, 260);
+  }, 1500);
+}
+async function toggleArtFavourite() {
+  const item = currentArtItem();
+  if (!item?.url) return;
+  const nowFav = !isFavourite(item);
+  item.favourite = nowFav;
+  if (nowFav) artFavourites.add(item.url);
+  else artFavourites.delete(item.url);
+  updateArtFavUI();
+  showArtFavToast(nowFav);
+  showOverlay();
+  const r = await post("/api/art/favourite", {
+    url: item.url,
+    favourite: nowFav,
+  });
+  if (r && Array.isArray(r.favourites)) {
+    artFavourites = new Set(r.favourites);
+    item.favourite = Boolean(r.favourite);
+    updateArtFavUI();
+  } else if (r && typeof r.favourite === "boolean") {
+    item.favourite = r.favourite;
+    updateArtFavUI();
+  }
+}
+$("#artFavBtn")?.addEventListener("click", async (ev: any) => {
+  ev.stopPropagation();
+  await toggleArtFavourite();
+});
 function restartArtTimer() {
   if (artTimer) clearInterval(artTimer);
   artTimer = setInterval(advanceArt, artIntervalSec * 1000);
@@ -828,6 +928,7 @@ async function initArt() {
   if (!artItems.length) artItems = [{ url: "/art/gen/1.svg" }];
   $("#artA").src = artItems[0].url;
   $("#artA").classList.add("show");
+  updateArtFavUI();
   restartArtTimer();
 }
 
@@ -1012,6 +1113,11 @@ function applyServerSettings(s) {
     setVal("#setTvDim", st.tv.dim_pct);
   }
   if (st.update) setVal("#setUpdateUrl", st.update.manifest_url);
+  if (Array.isArray(st.art_favourites)) {
+    artFavourites = new Set(st.art_favourites);
+    for (const it of artItems) it.favourite = artFavourites.has(it.url);
+    updateArtFavUI();
+  }
   // Visual application.
   document
     .querySelector<HTMLElement>("#stage")
@@ -1859,13 +1965,48 @@ stage.addEventListener("pointerup", (e) => {
   const dy = e.clientY - gesture.y,
     dx = e.clientX - gesture.x;
   gesture = null;
-  const isSwipe = Math.abs(dy) >= 60 && Math.abs(dy) > Math.abs(dx) * 1.4;
-  if (!isSwipe) {
+  const inChrome = Boolean(
+    e.target.closest?.("#artOverlay, #controlSheet, #notifSheet, #osk"),
+  );
+  const sheetOpen = !$("#controlSheet")?.hidden || !$("#notifSheet")?.hidden;
+  const isVerticalSwipe =
+    Math.abs(dy) >= 60 && Math.abs(dy) > Math.abs(dx) * 1.4;
+  const isHorizontalSwipe =
+    Math.abs(dx) >= 60 && Math.abs(dx) > Math.abs(dy) * 1.4;
+  if (isHorizontalSwipe) {
+    // Sideways = browse artwork (art mode, no sheet in the way): left = next, right = previous.
+    if (serverMode === "art" && !sheetOpen && !inChrome)
+      stepArt(dx < 0 ? 1 : -1);
+    // A swipe is never a tap (also keeps dashboard slider drags from firing onTouch).
+    return;
+  }
+  if (!isVerticalSwipe) {
+    // Tap. In art mode a quick second tap on the artwork itself (the first
+    // tap just showed the overlay) favourites the piece instead of opening
+    // controls. With the overlay already up, use its ♥ button — a tap on art
+    // then still goes straight to controls, as before.
+    if (serverMode === "art" && !inChrome) {
+      const now = Date.now();
+      const dbl =
+        lastArtTap &&
+        now - lastArtTap.t < 400 &&
+        Math.hypot(e.clientX - lastArtTap.x, e.clientY - lastArtTap.y) < 80;
+      if (dbl) {
+        lastArtTap = null;
+        try {
+          (window as any).kioskAPI?.touch?.("double-tap");
+        } catch {}
+        void toggleArtFavourite();
+        return;
+      }
+      lastArtTap = { t: now, x: e.clientX, y: e.clientY };
+    } else {
+      lastArtTap = null;
+    }
     onTouch("pointer", e);
     return;
   }
-  // Swipes are active in art mode, when a sheet is open, or from the dashboard top bar.
-  const sheetOpen = !$("#controlSheet")?.hidden || !$("#notifSheet")?.hidden;
+  // Vertical swipes are active in art mode, when a sheet is open, or from the dashboard top bar.
   const fromDashTop = Boolean(e.target.closest?.(".dash-top"));
   if (serverMode === "art" || sheetOpen || fromDashTop) {
     if (dy < 0) {

@@ -36,7 +36,11 @@ under Xvfb) and `electron/shots/shot-{art,dash}.png` (Electron 38).
 Navigation rules: tapping the art surface goes to Controls (consumed tap,
 as in WallPanel-style kiosks); the dock switches pages; any touch resets
 the idle timer server-side; leaving the room (presence off) eventually
-returns the panel to off even if it was left on Controls→Art.
+returns the panel to off even if it was left on Controls→Art. On the art
+surface itself: sideways swipe browses pieces (left = next, right =
+previous), and a double-tap from rest ♥-favourites the current piece
+instead of opening Controls (overlay ♥ button when the overlay is already
+up; a ♥ chip lingers bottom-right on favourited pieces).
 
 ## Visual language
 

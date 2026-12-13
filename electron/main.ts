@@ -305,6 +305,30 @@ function createWindow(): BrowserWindow {
         );
         await swipeStage(640, 620, 640, 300);
         await new Promise((r) => setTimeout(r, 700));
+        // Sideways swipe = next artwork; double-tap from rest = favourite it
+        // (overlay + ♥ button state + toast + persistent chip in the shot).
+        await swipeStage(900, 400, 300, 400);
+        await new Promise((r) => setTimeout(r, 1200));
+        await tapStage();
+        await new Promise((r) => setTimeout(r, 150));
+        await tapStage();
+        await new Promise((r) => setTimeout(r, 1200));
+        const imgFav = await (win as BrowserWindow).webContents.capturePage();
+        const favPath = `${SHOT_PREFIX}-art-fav.png`;
+        fs.writeFileSync(favPath, imgFav.toPNG());
+        console.log(`[shot] wrote ${favPath}`);
+        // Hide the overlay again (Escape would also fire the app's key→touch path).
+        await (win as BrowserWindow).webContents.executeJavaScript(
+          "(()=>{try{window.hideOverlay?.()}catch(e){}})()",
+        );
+        await new Promise((r) => setTimeout(r, 700));
+        // Rightward swipe = previous artwork (back to the pre-favourite piece).
+        await swipeStage(300, 400, 900, 400);
+        await new Promise((r) => setTimeout(r, 1200));
+        const imgPrev = await (win as BrowserWindow).webContents.capturePage();
+        const prevPath = `${SHOT_PREFIX}-art-prev.png`;
+        fs.writeFileSync(prevPath, imgPrev.toPNG());
+        console.log(`[shot] wrote ${prevPath}`);
         await tapStage(); // first tap: art overlay (quick lights)
         await new Promise((r) => setTimeout(r, 1200));
         const imgOv = await (win as BrowserWindow).webContents.capturePage();

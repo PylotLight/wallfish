@@ -38,9 +38,12 @@
           <span class="w-place" id="weatherPlace"></span>
           <span class="chip" id="artPresence">no presence</span>
         </div>
+        <div id="artFav" class="glass chip-art" hidden aria-label="Favourited artwork"></div>
+        <div id="artFavToast" class="glass" hidden></div>
         <div id="artOverlay" class="glass" hidden>
           <div class="quick-lights" id="quickLights"></div>
           <nav class="dock inline">
+            <button type="button" id="artFavBtn" class="art-fav-btn" aria-label="Favourite this artwork"></button>
             <button type="button" data-nav="controls">Controls</button>
             <button type="button" data-nav="apps">Apps</button>
             <button type="button" data-nav="status">Status</button>
@@ -147,6 +150,7 @@
                 <option value="generated">Generated only</option>
                 <option value="immich">Immich only</option>
                 <option value="online">Online only</option>
+                <option value="favourites">Favourites only (double-tap art to ♥)</option>
               </select>
             </div>
             <div class="set-row"><span>Overlay auto-hide after</span>
@@ -439,7 +443,7 @@
       <label>Panel awake (h/day) <input id="awakeIn" type="number" step="0.5" min="0" max="24" value="4"></label>
     </div>
     <div id="powerOut" class="power"></div>
-    <p class="muted">Keys: <b>P</b> presence toggle · tap screen = touch. Electron shell hook:
+    <p class="muted">Keys: <b>P</b> presence toggle · tap screen = touch · on art: swipe sideways = prev/next piece, double-tap = favourite. Electron shell hook:
        <code>window.kioskAPI</code> is present only inside Electron.</p>
     <h3>Event log (mirrors MQTT publishes)</h3>
     <ol id="log"></ol>

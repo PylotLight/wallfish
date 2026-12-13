@@ -42,6 +42,16 @@ main { display: flex; flex-direction: column; align-items: center; padding: 14px
 .quick-light svg { width: 20px; height: 20px; }
 .quick-light.on { background: color-mix(in srgb, var(--accent, #7ee2a8) 30%, transparent); border-color: color-mix(in srgb, var(--accent, #7ee2a8) 60%, transparent); }
 .news-tiny { position: absolute; left: 24px; bottom: 18px; z-index: 2; display: flex; gap: 8px; align-items: baseline; max-width: 62%; color: rgba(255,255,255,.78); text-shadow: 0 1px 8px rgba(0,0,0,.65); }
+/* Favourite artwork: persistent chip bottom-right (only when ♥), transient toast, overlay button */
+.chip-art { position: absolute; right: 24px; bottom: 18px; z-index: 3; display: flex; align-items: center; gap: 7px; padding: 9px 15px; border-radius: 999px; color: #fff; font-size: clamp(12px, 1.4cqw, 18px); font-weight: 650; text-shadow: 0 1px 8px rgba(0,0,0,.65); pointer-events: none; }
+.chip-art svg { width: 19px; height: 19px; color: #ff8fab; }
+#artFavToast { position: absolute; left: 50%; transform: translate(-50%, 6px); bottom: 192px; z-index: 6; display: flex; align-items: center; gap: 8px; padding: 11px 20px; border-radius: 999px; color: #fff; font-size: clamp(14px, 1.7cqw, 22px); font-weight: 650; opacity: 0; transition: opacity .25s ease, transform .25s ease; pointer-events: none; }
+#artFavToast.show { opacity: 1; transform: translate(-50%, 0); }
+#artFavToast svg { width: 21px; height: 21px; color: #ff8fab; }
+.art-fav-btn { display: inline-flex; align-items: center; gap: 7px; }
+.art-fav-btn svg { width: 18px; height: 18px; }
+.art-fav-btn.on { background: color-mix(in srgb, #ff5c8a 32%, transparent); color: #fff; }
+.art-fav-btn.on svg { color: #ff8fab; }
 .news-feed { font-size: clamp(9px, 1cqw, 13px); font-weight: 800; letter-spacing: 1.3px; color: rgba(255,212,121,.85); white-space: nowrap; }
 .news-title { font-size: clamp(11px, 1.3cqw, 17px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: opacity .35s ease; }
 .news-title.fade { opacity: 0; }

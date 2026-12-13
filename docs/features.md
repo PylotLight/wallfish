@@ -8,6 +8,7 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
 - ✅ Server-authoritative modes: off / art / dashboard (ADR 0003)
 - ✅ Art tap model: first tap shows overlay (quick lights + dock), second tap → controls; overlay auto-hides
 - ✅ **Gestures:** swipe up on art opens the glass control sheet (live tiles over the art, All Off — server mode unchanged); swipe down opens Notifications (events + status summary + update notice); swipe up in dashboard returns to art. Taps fire on pointerup so swipes aren't misread.
+- ✅ **Art browsing & favourites:** sideways swipe on art = next/previous piece (left/right, wraps, neighbours preloaded, no sheet in the way); **double-tap the artwork** (from rest, overlay hidden) ♥-favourites the current piece — server-persisted by art URL (`settings.art_favourites`), tiny ♥ chip bottom-right while a favourite is on screen + toast feedback, same toggle on the overlay ♥ button; Settings → Art source → **Favourites only** cycles just ♥ pieces. With the overlay already open a tap on art still goes straight to Controls (use the ♥ button there).
 - ✅ Touch → controls; idle → art; leave → off; night override
 - ✅ Glass dock navigation: Art / Controls / Status / Settings (hash routes)
 - ✅ Panel-only mode in Electron or with `?kiosk=1` (harness chrome hidden)
@@ -35,7 +36,7 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
 - ✅ Scenes (momentary MQTT commands)
 - 🧪 Camera tile placeholder → 🔜 real WebRTC feed (phase 1)
 - 💭 Colour picker for LIFX (hue/sat) once a colour scene is wanted
-- 💭 Long-press actions / favourites row
+- 💭 Long-press actions / favourites row (artwork ♥ favourites done — see Art)
 
 ## Status & settings
 

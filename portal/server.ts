@@ -174,6 +174,7 @@ interface Settings {
   idle_seconds: number;
   art_interval_seconds: number;
   art_source: string;
+  art_favourites: string[];
   news_enabled: boolean;
   weather_enabled: boolean;
   clock_24h: boolean;
@@ -242,6 +243,7 @@ const settings: Settings = {
   idle_seconds: 60,
   art_interval_seconds: Number((CONFIG.art || {}).interval_seconds || 15),
   art_source: "all",
+  art_favourites: [],
   news_enabled: false,
   weather_enabled: true,
   clock_24h: false,
@@ -326,8 +328,20 @@ function mergeSettings(p: any): void {
     settings.study_count = clamp(p.study_count, 1, 10, settings.study_count);
   for (const k of ["news_enabled", "weather_enabled", "clock_24h"] as const)
     if (typeof p[k] === "boolean") (settings as any)[k] = p[k];
-  if (["all", "local", "generated", "immich", "online"].includes(p.art_source))
+  if (
+    ["all", "local", "generated", "immich", "online", "favourites"].includes(
+      p.art_source,
+    )
+  )
     settings.art_source = p.art_source;
+  if (Array.isArray(p.art_favourites))
+    settings.art_favourites = [
+      ...new Set<string>(
+        (p.art_favourites as any[])
+          .filter((x: any) => typeof x === "string" && x.trim())
+          .map((x: any) => String(x).trim().slice(0, 2048)),
+      ),
+    ].slice(0, 500);
   if (p.art_online && typeof p.art_online === "object") {
     if (typeof p.art_online.enabled === "boolean")
       settings.art_online.enabled = p.art_online.enabled;
@@ -2099,6 +2113,27 @@ async function handlePost(path: string, req: Request): Promise<Response> {
       if (dev?.command_topic) publish(dev.command_topic, String(clamped));
       logEvent(`thermostat -> ${clamped}`);
     }
+  } else if (path === "/api/art/favourite") {
+    // Double-tap (or the overlay ♥ button) on the current artwork. Keyed by
+    // the artlist URL, which is stable per source item; persisted in settings.
+    const artUrl = String(data.url || "")
+      .trim()
+      .slice(0, 2048);
+    if (!artUrl) return jsonRes({ ok: false, error: "url required" });
+    const isFav = settings.art_favourites.includes(artUrl);
+    const on = typeof data.favourite === "boolean" ? data.favourite : !isFav;
+    settings.art_favourites = on
+      ? [...new Set([...settings.art_favourites, artUrl])].slice(-500)
+      : settings.art_favourites.filter((u) => u !== artUrl);
+    state.last_touch = Math.floor(Date.now() / 1000);
+    state.version++;
+    saveSettings();
+    logEvent(`art favourite ${on ? "+" : "-"} ${artUrl.slice(0, 80)}`);
+    return jsonRes({
+      ok: true,
+      favourite: on,
+      favourites: settings.art_favourites,
+    });
   } else if (path === "/api/art-interval") {
     const secs = parseInt(String(data.seconds ?? ""), 10);
     if (!Number.isNaN(secs)) {
@@ -2429,7 +2464,9 @@ const server = Bun.serve({
       if (req.method === "GET" && p === "/api/artlist") {
         const items: any[] = [];
         const source = settings.art_source || "all";
-        if (source === "all" || source === "local") {
+        // "favourites" draws from the whole pool, then filters to ♥ pieces.
+        const pool = source === "favourites" ? "all" : source;
+        if (pool === "all" || pool === "local") {
           try {
             for (const f of readdirSync(ART_DIR).sort()) {
               if (/\.(jpe?g|png|webp)$/i.test(f))
@@ -2439,21 +2476,30 @@ const server = Bun.serve({
             /* no art dir */
           }
         }
-        if (source === "all" || source === "immich")
+        if (pool === "all" || pool === "immich")
           items.push(...(await immichItems()));
-        if (source === "all" || source === "online") {
+        if (pool === "all" || pool === "online") {
           try {
             items.push(...(await onlineArtItems()));
           } catch (e) {
             logEvent(`online art failed: ${e}`);
           }
         }
-        if (source === "all" || source === "generated") {
+        if (pool === "all" || pool === "generated") {
           const genCount = Number((CONFIG.art || {}).generated_count || 6);
           for (let n = 1; n <= genCount; n++)
             items.push({ url: `/art/gen/${n}.svg`, label: `generated-${n}` });
         }
-        return jsonRes(items);
+        const favSet = new Set(settings.art_favourites);
+        const annotated = items.map((it) => ({
+          ...it,
+          favourite: favSet.has(it.url),
+        }));
+        return jsonRes(
+          source === "favourites"
+            ? annotated.filter((it) => it.favourite)
+            : annotated,
+        );
       }
 
       if (req.method === "GET" && p === "/art/proxy") {
