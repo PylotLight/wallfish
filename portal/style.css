@@ -52,6 +52,7 @@ main { display: flex; flex-direction: column; align-items: center; padding: 14px
 .art-fav-btn svg { width: 18px; height: 18px; }
 .art-fav-btn.on { background: color-mix(in srgb, #ff5c8a 32%, transparent); color: #fff; }
 .art-fav-btn.on svg { color: #ff8fab; }
+.demo-chip { background: rgba(255,212,121,.22); color: #ffd479; border-color: rgba(255,212,121,.45); font-weight: 700; letter-spacing: .6px; }
 .news-feed { font-size: clamp(9px, 1cqw, 13px); font-weight: 800; letter-spacing: 1.3px; color: rgba(255,212,121,.85); white-space: nowrap; }
 .news-title { font-size: clamp(11px, 1.3cqw, 17px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: opacity .35s ease; }
 .news-title.fade { opacity: 0; }

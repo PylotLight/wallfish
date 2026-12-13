@@ -118,6 +118,23 @@ function loadConfig(): PortalConfig {
 }
 const CONFIG = loadConfig();
 
+// Demo mode (WALL_DEMO=1): the public-facing example deployment at
+// wallfish.<domain>. LIFX devices are virtual (no network traffic, seeded
+// state), and POSTs are allowlisted to harmless virtual interactions —
+// settings/notes/voice/chat/update writes are refused with 403. This makes
+// the demo safe to expose even though the portal itself has no auth.
+const DEMO = process.env.WALL_DEMO === "1";
+const DEMO_POST_ALLOW = new Set([
+  "/api/touch",
+  "/api/presence",
+  "/api/mode",
+  "/api/light",
+  "/api/lifx",
+  "/api/thermostat",
+  "/api/scene",
+  "/api/art/favourite",
+]);
+
 const events: string[] = [];
 let lastMqttFailLog = 0;
 function logEvent(msg: string): void {
@@ -1048,6 +1065,7 @@ async function lifxSet(
   type: number,
   payload: Buffer,
 ): Promise<boolean> {
+  if (DEMO) return true; // virtual device: ack without touching the network
   try {
     await lifxRequest(
       dev.ip!,
@@ -1152,6 +1170,19 @@ async function lifxScan(cidr: string): Promise<void> {
   logEvent(`lifx scan ${cidr}: ${found.size} device(s) answered`);
 }
 async function lifxPollLoop(): Promise<void> {
+  if (DEMO) {
+    // Seed plausible virtual state once; /api/light + /api/lifx update it in
+    // memory (lifxSet is a no-op ack in demo mode).
+    for (const dev of [...devices.values()].filter((d) => d.type === "lifx")) {
+      dev.available = true;
+      dev.brightness_pct = dev.brightness_pct ?? 60;
+      dev.kelvin = dev.kelvin ?? 2700;
+      dev.hue = dev.hue ?? 0;
+      dev.saturation_pct = dev.saturation_pct ?? 100;
+    }
+    logEvent("demo mode: virtual LIFX devices seeded (no network)");
+    return;
+  }
   const cfg = CONFIG.lifx || {};
   if (cfg.scan_cidr) await lifxScan(cfg.scan_cidr);
   const pollS = Number(cfg.poll_seconds || 20);
@@ -1775,6 +1806,7 @@ function publicState(): any {
     mqtt_connected: mqtt.connected,
     art_interval_seconds: artIntervalSeconds,
     settings_writable: settingsWritable,
+    demo: DEMO,
     settings: publicSettings(),
     tv_on: tvOn,
     display_brightness_pct:
@@ -1986,6 +2018,22 @@ async function voiceChat(textRaw: string): Promise<any> {
 }
 
 async function handlePost(path: string, req: Request): Promise<Response> {
+  if (DEMO && !DEMO_POST_ALLOW.has(path)) {
+    return new Response(
+      JSON.stringify({
+        ok: false,
+        demo: true,
+        error: "Demo instance: this action is disabled (virtual lights only)",
+      }),
+      {
+        status: 403,
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+        },
+      },
+    );
+  }
   if (path === "/api/voice/transcribe") {
     if (!settings.voice.whisper_base_url) {
       return jsonRes({

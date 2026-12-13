@@ -1,0 +1,119 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: wallfish-demo
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mosquitto-config
+  namespace: wallfish-demo
+data:
+  mosquitto.conf: |
+    listener 1883
+    allow_anonymous true
+    persistence false
+    log_dest stdout
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mosquitto
+  namespace: wallfish-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: mosquitto}
+  template:
+    metadata:
+      labels: {app: mosquitto}
+    spec:
+      containers:
+        - name: mosquitto
+          image: eclipse-mosquitto:2
+          ports:
+            - {containerPort: 1883}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 100m, memory: 128Mi}
+          volumeMounts:
+            - {name: config, mountPath: /mosquitto/config}
+      volumes:
+        - name: config
+          configMap: {name: mosquitto-config}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mosquitto
+  namespace: wallfish-demo
+spec:
+  selector: {app: mosquitto}
+  ports:
+    - {name: mqtt, port: 1883, targetPort: 1883}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wall-portal-demo
+  namespace: wallfish-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: wall-portal-demo}
+  template:
+    metadata:
+      labels: {app: wall-portal-demo}
+    spec:
+      initContainers:
+        - name: art-download
+          image: curlimages/curl:latest
+          command:
+            - sh
+            - -c
+            - |
+              mkdir -p /art
+              for i in 1 2 3 4 5 6; do
+                curl -fsSL --max-time 30 -o /art/photo$i.jpg "https://picsum.photos/seed/kiosk$i/1920/1080" || echo "download $i failed (generated art fallback will be used)"
+              done
+              ls -la /art || true
+          volumeMounts:
+            - {name: art, mountPath: /art}
+      containers:
+        - name: wall-portal-demo
+          image: oven/bun:canary
+          command: ["bun", "run", "/app/server.ts"]
+          env:
+            - {name: PORT, value: "8080"}
+            - {name: ART_DIR, value: "/art"}
+            - {name: PORTAL_STATE_FILE, value: "/state/portal-state.json"}
+            - {name: MQTT_HOST, value: mosquitto}
+            - {name: MQTT_PORT, value: "1883"}
+            - {name: TZ, value: Australia/Melbourne}
+            - {name: WALL_DEMO, value: "1"}
+          ports:
+            - {containerPort: 8080}
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+          volumeMounts:
+            - {name: app, mountPath: /app, readOnly: true}
+            - {name: art, mountPath: /art, readOnly: true}
+            - {name: state, mountPath: /state}
+      volumes:
+        - name: app
+          configMap: {name: wall-portal-demo-app}
+        - name: art
+          emptyDir: {}
+        - name: state
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wall-portal-demo
+  namespace: wallfish-demo
+spec:
+  selector: {app: wall-portal-demo}
+  ports:
+    - {name: http, port: 8080, targetPort: 8080}

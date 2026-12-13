@@ -104,6 +104,7 @@ Patterns that recur across the best wall panels, mapped to our stack:
 ## Deployment & test harness
 
 - ✅ k3s test stack (`deploy/apply.sh`, namespace `kiosk-test`)
+- ✅ Public demo instance (`deploy/demo/`, namespace `wallfish-demo`, behind SSO at wallfish.myrtlelight.qzz.io): `WALL_DEMO=1` makes LIFX devices virtual (seeded, no network) and allowlists POSTs to harmless interactions — settings/notes/voice/chat/update writes get 403. UI shows a DEMO chip; demo has its own broker/registry and cannot reach real devices
 - ✅ Browser harness: hardware profiles (Radxa/24″/43″/Frame/e-ink),
   power-cost estimator, walk-away sequence, event log
 - 🔜 Systemd appliance install (phase 2/5), config backup, health endpoint

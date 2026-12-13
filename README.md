@@ -21,6 +21,8 @@
   <img src="docs/assets/art.jpg" width="100%" alt="Wall Portal at rest: artwork with just a clock, date and weather">
 </p>
 
+<p align="center"><strong>🖥️ Live example:</strong> <a href="https://wallfish.myrtlelight.qzz.io">wallfish.myrtlelight.qzz.io</a> — a sandboxed demo instance (virtual lights, login required)</p>
+
 ## ✨ At a glance
 
 - **Art first.** Resting state is artwork with a whisper of clock / weather / news — anything that looks like a computer screen has failed.

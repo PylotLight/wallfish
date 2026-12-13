@@ -1199,6 +1199,9 @@ async function poll() {
     serverState.presence !== presence
   )
     applyPresenceUI(serverState.presence);
+  $$(".demo-chip").forEach((el: any) => {
+    el.hidden = !serverState.demo;
+  });
   const nightTxt = serverState.manual_off
     ? "Night: tap to wake"
     : "Night: panel off";
