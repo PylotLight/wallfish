@@ -26,15 +26,18 @@ prices are AUD as quoted there (Dec 2026 snapshots) — re-check before buying.
 Criteria, in order: true IPS (glancing-angle colour stability across a room),
 PCAP touch that is **USB HID** (Linux `hid-multitouch`, no vendor driver),
 dumb-display architecture (our Radxa/mini-PC owns compute + power policy),
-and a power-off path we control. Full research + Amazon-chat fact-check:
+a power-off path we control, and **buyable in Australia** (AU stock/warranty/
+returns — this knocked out the otherwise-excellent Beetronics 32TS7M, US
+store only; specs retained in research-log.md in case that ever changes).
+Full research + Amazon-chat fact-check:
 [research-log.md](research-log.md) (2026-12-13 entry).
 
 | Candidate | Panel | Touch / Linux | Power control | Price snapshot | Verdict |
 |---|---|---|---|---|---|
-| **Beetronics 32TS7M** (beetronics.com) | IPS-LCD FHD, 350 nit (min 1), 1200:1, 178° | PCAP 10-pt, **USB HID-compliant, Linux stated by mfr** | 35 W on / 0.4 W standby, auto-on at power, external dimmer + IR remote accessories; DDC/CI unlisted → PSU smart-plug blanking | US$919 + landed shipping/TBC; 2-yr warranty, 24/7-rated | **Tier 1** — the only candidate with mfr-confirmed IPS + HID + published power. Buy-once option; confirm AU landed cost first |
-| **JEESTON 32″ FHD IPS** (Amazon AU `B0H8SWJRF5`) | IPS per title, FHD, ~300 nit claimed | PCAP 10-pt USB; HID/driverless expected, verify IC | **No CEC evidence anywhere**; DDC/CI, IR codes, auto-on-after-PSU all TBC via seller | AU$788, Amazon AU returns | **Tier 1 if seller confirms** panel part no. + touch IC + a power path. Easiest buy/return in AU |
-| **ADM LISS-WM-32-PC** (shop.admtech.com.au) | 1080p, 350 cd/m², substrate unstated | PCAP 10-pt, HDMI AD board; HID TBC | TBC | AU$772.63 + shipping, **made-to-order 8 weeks** | Tier 2 — local AU support is real, but needs datasheet answers (IPS? viewing angle? watts? VESA? DDC/CI?) |
-| **GreenTouch GT-TM-3202C-CTW-HD** (Amazon `B08NV7WKCZ`) | LCD (substrate unstated), FHD, 1200:1, glossy front | PCAP G+G 10-pt USB, driverless on Windows (Linux HID verify) | TBC | US$913 Amazon US; AliExpress same-class ~US$381+ship; AU price TBC | Tier 2/3 — proven reviewed hardware, IK08/IP65-ish front; glossy reflections are the art-display con |
+| **JEESTON 32″ FHD IPS** (Amazon AU `B0H8SWJRF5`) | IPS per title, FHD, ~300 nit claimed | PCAP 10-pt USB; HID/driverless expected, verify IC | **No CEC evidence anywhere**; DDC/CI, IR codes, auto-on-after-PSU all TBC via seller | AU$788, Amazon AU returns | **Tier 1 (AU-available leader)** — *if* seller confirms panel part no. + touch IC + a power path, **and** the listing ships from within AU (not Amazon global-store import) |
+| **ADM LISS-WM-32-PC** (shop.admtech.com.au) | 1080p, 350 cd/m², substrate unstated | PCAP 10-pt, HDMI AD board; HID TBC | TBC | AU$772.63 + shipping, **made-to-order 8 weeks** | Tier 1/2 — genuinely local (AU company/support/warranty); needs datasheet answers (IPS? viewing angle? watts? VESA? DDC/CI?) |
+| **GreenTouch GT-TM-3202C-CTW-HD** (Amazon AU `B08NV7WKCZ`) | LCD (substrate unstated), FHD, 1200:1, glossy front | PCAP G+G 10-pt USB, driverless on Windows (Linux HID verify) | TBC | Amazon AU listing (price/stock-from TBC); US$913 Amazon US; AliExpress same-class ~US$381+ship | Tier 2 — proven reviewed hardware, IK08/IP65-ish front; glossy reflections are the art-display con. AU-stocking check applies |
+| ~~Beetronics 32TS7M~~ (beetronics.com, US$919) | IPS-LCD FHD, 350 nit (min 1), 1200:1, 178° | PCAP 10-pt, **USB HID-compliant, Linux stated by mfr** | 35 W on / 0.4 W standby, auto-on, dimmer/IR accessories | — | **Excluded: no AU purchase path** (US store). Best spec sheet of the bunch — revisit only if an AU channel appears |
 | AliExpress open-frame route A (TouchWo/Prechen class) | Ask panel part no. | Ask touch IC | Ask DDC/CI | AU$450–600 shipped | Tier 3 — cheapest, most seller-dependent |
 | Fallback: **Pisichen 27″ QHD** (`B0G5PP1PMV`) | 27″ IPS 2560×1440 (~109 ppi vs 69 ppi at 32″ FHD) | 10-pt USB-C/HDMI/DP | TBC; check VESA (sibling-model reviews report non-standard circular mount) | ~AU$370 | If 32″ FHD looks too soft after the 267 ppi Surface: sharper and cheaper, smaller wall presence |
 
