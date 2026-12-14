@@ -82,6 +82,8 @@ const ICON_PATHS = {
   fan: '<circle cx="12" cy="12" r="1.5"/><path d="M12 10.6C10.2 7.6 10.4 4.9 12 3.4c1.6 1.5 1.8 4.2 0 7.2z"/><path d="M12 10.6C10.2 7.6 10.4 4.9 12 3.4c1.6 1.5 1.8 4.2 0 7.2z" transform="rotate(120 12 12)"/><path d="M12 10.6C10.2 7.6 10.4 4.9 12 3.4c1.6 1.5 1.8 4.2 0 7.2z" transform="rotate(240 12 12)"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   thermo: '<path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/>',
+  snow: '<path d="M12 2v20M4.2 6.5l15.6 11M19.8 6.5L4.2 17.5M12 2 9.5 4.5M12 2l2.5 2.5M12 22l-2.5-2.5M12 22l2.5-2.5"/>',
+  power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>',
   video:
     '<rect x="2" y="6" width="13" height="12" rx="2"/><path d="m15 10 7-3.5v11L15 14"/>',
   moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
@@ -334,7 +336,16 @@ async function setPresence(on) {
 }
 
 // --- dynamic tiles from the portal device registry
+const fmtT = (v) => (v == null ? "--" : `${v}°`);
+const AC_MODES = ["auto", "cool", "heat", "dry", "fan"];
+const AC_FANS = ["auto", "1", "2", "3", "4"];
 function tileStateText(d) {
+  if (d.type === "wfrac") {
+    if (d.available === false && d.indoor_temp_c == null) return "unreachable";
+    const err =
+      d.error_code && d.error_code !== 0 ? ` · err ${d.error_code}` : "";
+    return `${d.on ? "on" : "off"} · ${d.ac_mode ?? "?"} · set ${fmtT(d.preset_temp_c)} · in ${fmtT(d.indoor_temp_c)} · out ${fmtT(d.outdoor_temp_c)} · fan ${d.fan ?? "?"}${err}`;
+  }
   if (d.type === "climate") return "";
   if (d.type === "lifx") {
     return d.available
@@ -354,6 +365,78 @@ function buildTiles(s) {
       div.dataset.device = d.id;
       div.innerHTML = `<span class="tile-icon">${iconSvg(d.icon)}</span><span class="tile-name">${d.name}</span>
         <span class="thermo"><button type="button" data-thermo="-0.5">−</button><b class="thermo-val">${(d.value ?? 21).toFixed(1)}${d.unit || ""}</b><button type="button" data-thermo="0.5">+</button></span>`;
+      wrap.appendChild(div);
+    } else if (d.type === "wfrac") {
+      const div = document.createElement("div");
+      div.className = "tile wfrac-tile" + (d.on ? " on" : "");
+      div.dataset.device = d.id;
+      const chip = (group, val, active, label) =>
+        `<button type="button" class="ac-chip${active ? " active" : ""}" data-ac-${group}="${val}">${label}</button>`;
+      div.innerHTML = `
+        <div class="tile-head">
+          <span class="tile-icon">${iconSvg(d.icon)}</span>
+          <span class="tile-name">${d.name}</span>
+          <button type="button" class="ac-power" data-ac-power aria-label="${d.name} power">${iconSvg("power")}</button>
+        </div>
+        <div class="ac-temps"><b data-ac-indoor>${fmtT(d.indoor_temp_c)}</b><span class="muted" data-ac-out>out ${fmtT(d.outdoor_temp_c)}</span></div>
+        <span class="thermo ac-preset"><button type="button" data-ac-step="-0.5" aria-label="setpoint down">−</button><b data-ac-preset>${fmtT(d.preset_temp_c)}</b><button type="button" data-ac-step="0.5" aria-label="setpoint up">+</button></span>
+        <div class="ac-chips">${AC_MODES.map((m) => chip("mode", m, d.ac_mode === m, m)).join("")}</div>
+        <div class="ac-chips">${AC_FANS.map((f) => chip("fan", f, d.fan === f, f === "auto" ? "auto fan" : `fan ${f}`)).join("")}</div>
+        <span class="tile-state" data-ac-state>${tileStateText(d)}</span>`;
+      const cur = () =>
+        (serverState?.devices || []).find((x) => x.id === d.id) || d;
+      div
+        .querySelector("[data-ac-power]")!
+        .addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          await cmd("/api/wfrac", {
+            id: d.id,
+            action: "power",
+            on: !(cur().on === true),
+          });
+          poll();
+        });
+      div.querySelectorAll<HTMLElement>("[data-ac-step]").forEach((btn) => {
+        btn.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          const v =
+            Math.round(
+              ((cur().preset_temp_c ?? 24) +
+                parseFloat(btn.dataset.acStep || "0")) *
+                2,
+            ) / 2;
+          await cmd("/api/wfrac", {
+            id: d.id,
+            action: "temp",
+            preset_temp_c: v,
+          });
+          poll();
+        });
+      });
+      div.querySelectorAll<HTMLElement>("[data-ac-mode]").forEach((btn) => {
+        btn.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          if (btn.dataset.acMode === cur().ac_mode) return;
+          await cmd("/api/wfrac", {
+            id: d.id,
+            action: "mode",
+            mode: btn.dataset.acMode,
+          });
+          poll();
+        });
+      });
+      div.querySelectorAll<HTMLElement>("[data-ac-fan]").forEach((btn) => {
+        btn.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          if (btn.dataset.acFan === cur().fan) return;
+          await cmd("/api/wfrac", {
+            id: d.id,
+            action: "fan",
+            fan: btn.dataset.acFan,
+          });
+          poll();
+        });
+      });
       wrap.appendChild(div);
     } else if (d.type === "lifx") {
       const div = document.createElement("div");
@@ -482,7 +565,23 @@ function updateTiles(s) {
   for (const d of s.devices || []) {
     const el = document.querySelector(`[data-device="${d.id}"]`);
     if (!el) continue;
-    if (d.type === "climate") {
+    if (d.type === "wfrac") {
+      el.classList.toggle("on", !!d.on);
+      const indoor = el.querySelector("[data-ac-indoor]");
+      if (indoor) indoor.textContent = fmtT(d.indoor_temp_c);
+      const out = el.querySelector("[data-ac-out]");
+      if (out) out.textContent = `out ${fmtT(d.outdoor_temp_c)}`;
+      const preset = el.querySelector("[data-ac-preset]");
+      if (preset) preset.textContent = fmtT(d.preset_temp_c);
+      el.querySelectorAll<HTMLElement>("[data-ac-mode]").forEach((b) =>
+        b.classList.toggle("active", b.dataset.acMode === d.ac_mode),
+      );
+      el.querySelectorAll<HTMLElement>("[data-ac-fan]").forEach((b) =>
+        b.classList.toggle("active", b.dataset.acFan === d.fan),
+      );
+      const st = el.querySelector("[data-ac-state]");
+      if (st) st.textContent = tileStateText(d);
+    } else if (d.type === "climate") {
       const v = el.querySelector(".thermo-val");
       if (v) v.textContent = `${(d.value ?? 21).toFixed(1)}${d.unit || ""}`;
     } else {
@@ -1899,6 +1998,9 @@ function renderControlSheet(s) {
           <button type="button" class="temp-chip" data-sheet-temp="2200">2200K</button>
           <button type="button" class="temp-chip" data-sheet-temp="2700">2700K</button>
           <button type="button" class="temp-chip" data-sheet-temp="4000">4000K</button></span>`;
+      } else if (d.type === "wfrac") {
+        controls = `<span class="sheet-controls">
+          <button type="button" data-sheet-acstep="-0.5">−</button><b class="sheet-val"></b><button type="button" data-sheet-acstep="0.5">+</button></span>`;
       } else if (d.type === "climate") {
         controls = `<span class="sheet-controls">
           <button type="button" data-sheet-step="-0.5">−</button><b class="sheet-val"></b><button type="button" data-sheet-step="0.5">+</button></span>`;
@@ -1917,7 +2019,11 @@ function renderControlSheet(s) {
     if (range && d.brightness_pct != null && document.activeElement !== range)
       range.value = d.brightness_pct;
     const val = row.querySelector(".sheet-val");
-    if (val) val.textContent = `${(d.value ?? 21).toFixed(1)}${d.unit || ""}`;
+    if (val)
+      val.textContent =
+        d.type === "wfrac"
+          ? `set ${fmtT(d.preset_temp_c)}`
+          : `${(d.value ?? 21).toFixed(1)}${d.unit || ""}`;
   }
 }
 let notifTab = "alerts";
@@ -1952,8 +2058,11 @@ function renderNotifications(s) {
         `Broker ${s.mqtt_host || ""}:${s.mqtt_port || ""} disconnected${s.mqtt_error ? ` — ${s.mqtt_error}` : " — reconnecting"}`,
       ]);
     for (const d of s.devices || [])
-      if (d.type === "lifx" && d.available === false)
-        alerts.push(["Light", `${d.name} unreachable`]);
+      if ((d.type === "lifx" || d.type === "wfrac") && d.available === false)
+        alerts.push([
+          d.type === "wfrac" ? "Aircon" : "Light",
+          `${d.name} unreachable`,
+        ]);
     if (s.settings?.tv?.enabled && s.tv_on === true)
       alerts.push(["TV", "TV is on — panel dimmed"]);
     for (const e of s.events || []) {
@@ -2036,7 +2145,22 @@ $("#sheetTiles")?.addEventListener("click", async (e) => {
   );
   if (!dev) return;
   const tempBtn = e.target.closest("[data-sheet-temp]");
+  const acStepBtn = e.target.closest("[data-sheet-acstep]");
   const stepBtn = e.target.closest("[data-sheet-step]");
+  if (acStepBtn) {
+    await cmd("/api/wfrac", {
+      id: dev.id,
+      action: "temp",
+      preset_temp_c:
+        Math.round(
+          ((dev.preset_temp_c ?? 24) +
+            parseFloat(acStepBtn.dataset.sheetAcstep)) *
+            2,
+        ) / 2,
+    });
+    poll();
+    return;
+  }
   if (tempBtn) {
     await cmd("/api/lifx", {
       id: dev.id,
@@ -2054,7 +2178,15 @@ $("#sheetTiles")?.addEventListener("click", async (e) => {
     return;
   }
   if (e.target.closest(".sheet-main") && dev.type !== "climate") {
-    await cmd("/api/light", { id: dev.id, on: !(dev.on === true) });
+    if (dev.type === "wfrac") {
+      await cmd("/api/wfrac", {
+        id: dev.id,
+        action: "power",
+        on: !(dev.on === true),
+      });
+    } else {
+      await cmd("/api/light", { id: dev.id, on: !(dev.on === true) });
+    }
     poll();
   }
 });

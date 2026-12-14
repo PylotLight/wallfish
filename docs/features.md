@@ -31,6 +31,7 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
 
 - ✅ LIFX: power toggle, brightness slider, 2200/2700/4000K chips, live state; commands wait for the bulb's acknowledgement, so an unreachable/VLAN-isolated bulb reports “no response” instead of silently showing the wrong state
   poll (power/brightness/kelvin/label), boot-time unicast rediscovery
+- ✅ Mitsubishi WF-RAC aircons (`type: "wfrac"` in the registry, protocol core vendored from `wfrac-cli` — see ADR 0007): live indoor/outdoor temps, power, mode (`auto|cool|heat|dry|fan`), setpoint, and fan chips; writes are verified by read-back and write-lock refusals surface as toasts. Poll interval via `wfrac.poll_seconds` (default 30)
 - ✅ Generic MQTT switch/lock/climate tiles from the registry
 - 🧪 Thermostat demo tile (MQTT-fed pattern), living-temp sensor tile
 - ✅ Scenes (momentary MQTT commands)

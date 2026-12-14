@@ -26,6 +26,9 @@
     "scan_cidr": "",
     "poll_seconds": 20
   },
+  "wfrac": {
+    "poll_seconds": 30
+  },
   "devices": [
     {
       "id": "living_room",
@@ -65,6 +68,26 @@
       "command_topic": "kiosk/sim/thermostat/set",
       "unit": "°C",
       "initial_value": 21.5
+    },
+    {
+      "id": "ac_living_room",
+      "name": "Living Room AC",
+      "type": "wfrac",
+      "room": "Living",
+      "icon": "snow",
+      "ip": "127.0.0.1",
+      "aircon_id": "1cd1d7166fbd",
+      "initial_on": true
+    },
+    {
+      "id": "ac_bedroom",
+      "name": "Bedroom AC",
+      "type": "wfrac",
+      "room": "Bedroom",
+      "icon": "snow",
+      "ip": "127.0.0.1",
+      "aircon_id": "348e89b564d5",
+      "initial_on": false
     }
   ],
   "sensors": [],

@@ -100,6 +100,18 @@ body.panel-only .mode { min-height: 0; border-radius: 0; }
 .lifx-controls { display: flex; gap: 8px; align-items: center; width: 100%; flex-wrap: wrap; }
 .lifx-controls input[type="range"] { flex: 1; min-width: 60px; accent-color: #7ee2a8; height: 28px; }
 .temp-chip { padding: 6px 10px; border-radius: 999px; font-size: .72em; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.25); color: #fff; white-space: nowrap; }
+/* WF-RAC aircon tile */
+.tile-head { display: flex; align-items: center; gap: 8px; width: 100%; }
+.tile-head .tile-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-power { width: 44px; height: 44px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.25); color: #fff; cursor: pointer; }
+.ac-power svg { width: 20px; height: 20px; }
+.wfrac-tile.on .ac-power { background: color-mix(in srgb, var(--accent, #7ee2a8) 35%, transparent); border-color: color-mix(in srgb, var(--accent, #7ee2a8) 60%, transparent); }
+.ac-temps { display: flex; align-items: baseline; gap: 10px; }
+.ac-temps b { font-size: 1.5em; font-weight: 650; font-variant-numeric: tabular-nums; }
+.ac-preset b { min-width: 2.2em; text-align: center; font-variant-numeric: tabular-nums; }
+.ac-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.ac-chip { padding: 6px 11px; border-radius: 999px; font-size: .72em; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.25); color: #fff; white-space: nowrap; cursor: pointer; }
+.ac-chip.active { background: color-mix(in srgb, var(--accent, #7ee2a8) 32%, transparent); border-color: color-mix(in srgb, var(--accent, #7ee2a8) 60%, transparent); }
 
 .status-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .panel { padding: 16px 20px; border-radius: 24px; }

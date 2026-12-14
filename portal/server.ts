@@ -37,6 +37,13 @@ import { fileURLToPath } from "node:url";
 import bundledConfig from "./portal.json" with { type: "json" };
 import indexHtmlFile from "./index.html" with { type: "file" };
 import styleCssFile from "./style.css" with { type: "file" };
+import {
+  WfracClient,
+  WF_FANS,
+  WF_MODES,
+  type StateChanges,
+  type WfracStatus,
+} from "./wfrac.ts";
 
 const APP_DIR = nodePath.dirname(fileURLToPath(import.meta.url));
 // Compiled (bun compile) installs run from a read-only virtual fs: APP_DIR
@@ -105,6 +112,15 @@ interface Device {
   initial_value?: number;
   on: boolean;
   value?: number;
+  // WF-RAC aircon (type "wfrac"): aircon_id is the module's MAC-derived id.
+  aircon_id?: string;
+  ac_mode?: string | null;
+  fan?: string | null;
+  preset_temp_c?: number | null;
+  indoor_temp_c?: number | null;
+  outdoor_temp_c?: number | null;
+  compressor_demand?: boolean | null;
+  error_code?: number | null;
   brightness_pct?: number | null;
   kelvin?: number | null;
   hue?: number | null;
@@ -147,6 +163,7 @@ interface PortalConfig {
   };
   immich?: { enabled?: boolean; base_url?: string; count?: number };
   lifx?: { scan_cidr?: string; poll_seconds?: number };
+  wfrac?: { poll_seconds?: number };
   devices?: any[];
   sensors?: any[];
   scenes?: Scene[];
@@ -184,6 +201,7 @@ const DEMO_POST_ALLOW = new Set([
   "/api/mode",
   "/api/light",
   "/api/lifx",
+  "/api/wfrac",
   "/api/thermostat",
   "/api/scene",
   "/api/art/favourite",
@@ -225,6 +243,17 @@ for (const raw of CONFIG.devices || []) {
       kelvin: null,
       hue: null,
       saturation_pct: null,
+      available: false,
+    });
+  if (dev.type === "wfrac")
+    Object.assign(dev, {
+      ac_mode: null,
+      fan: null,
+      preset_temp_c: null,
+      indoor_temp_c: null,
+      outdoor_temp_c: null,
+      compressor_demand: null,
+      error_code: null,
       available: false,
     });
   devices.set(dev.id, dev);
@@ -1074,7 +1103,23 @@ function publishAllState(reason = ""): void {
   publish("wallportal/last_touch_epoch", String(state.last_touch), true);
   publish("wallportal/idle_seconds", String(state.idle_seconds), true);
   for (const d of devices.values()) {
+    if (d.type === "wfrac") {
+      publish(
+        `wallportal/aircon/${d.id}`,
+        JSON.stringify({
+          on: d.on,
+          mode: d.ac_mode,
+          preset_temp_c: d.preset_temp_c,
+          indoor_temp_c: d.indoor_temp_c,
+          outdoor_temp_c: d.outdoor_temp_c,
+          fan: d.fan,
+          available: d.available,
+        }),
+        true,
+      );
+    }
     if (!d.state_topic) continue;
+    if (d.type === "wfrac") continue; // poll is authoritative; MQTT state ignored
     if (d.type === "climate") publish(d.state_topic, String(d.value), true);
     else
       publish(
@@ -1417,6 +1462,138 @@ async function lifxPollLoop(): Promise<void> {
   }
 }
 
+// ------------------------------------------------------- WF-RAC aircon client
+// Mitsubishi WF-RAC WLAN modules ("beaver", Smart M-Air): HTTP JSON on
+// :51443 from the portal host's LAN — same shape as LIFX above, protocol core
+// vendored in wfrac.ts (extracted from wfrac-cli). Polls each unit for live
+// indoor/outdoor temps + mode/setpoint/fan; writes via /api/wfrac are
+// verified by the module's read-back (setState re-reads after writing).
+const wfracClient = new WfracClient();
+const wfracLocks = new Map<string, Promise<unknown>>();
+
+interface WfracLive {
+  operation: boolean;
+  mode: string;
+  presetTempC: number;
+  indoorTempC: number | null;
+  outdoorTempC: number | null;
+  fan: string;
+  compressorDemand?: boolean | null;
+  errorCode?: number | null;
+}
+
+/** Fold a live status read into the device record. Returns true if changed. */
+function applyWfracStatus(dev: Device, st: WfracLive): boolean {
+  const before = [
+    dev.on,
+    dev.ac_mode,
+    dev.preset_temp_c,
+    dev.indoor_temp_c,
+    dev.outdoor_temp_c,
+    dev.fan,
+    dev.available,
+  ];
+  dev.on = st.operation;
+  dev.ac_mode = st.mode;
+  dev.preset_temp_c = st.presetTempC;
+  dev.indoor_temp_c = st.indoorTempC;
+  dev.outdoor_temp_c = st.outdoorTempC;
+  dev.fan = st.fan;
+  dev.compressor_demand = st.compressorDemand ?? null;
+  dev.error_code = st.errorCode ?? null;
+  dev.value = st.indoorTempC ?? st.presetTempC; // generic temp displays
+  dev.available = true;
+  const after = [
+    dev.on,
+    dev.ac_mode,
+    dev.preset_temp_c,
+    dev.indoor_temp_c,
+    dev.outdoor_temp_c,
+    dev.fan,
+    dev.available,
+  ];
+  return before.some((v, i) => v !== after[i]);
+}
+
+/**
+ * Write changes to a unit and fold the verified read-back into state.
+ * Writes to the same unit are serialized (the module is single-threaded and
+ * takes a ~60s write-lock per successful write).
+ */
+async function wfracApply(dev: Device, changes: StateChanges): Promise<void> {
+  if (DEMO) {
+    // Virtual unit: mutate memory only, no network.
+    if (changes.operation !== undefined) dev.on = changes.operation;
+    if (changes.mode) dev.ac_mode = changes.mode;
+    if (changes.presetTempC !== undefined)
+      dev.preset_temp_c = changes.presetTempC;
+    if (changes.fan) dev.fan = changes.fan;
+    dev.available = true;
+    return;
+  }
+  if (!dev.ip) throw new Error(`${dev.name}: no ip in portal.json`);
+  const run = async () => {
+    const st: WfracStatus = await wfracClient.setState(
+      dev.ip!,
+      changes,
+      dev.aircon_id,
+    );
+    applyWfracStatus(dev, st);
+  };
+  const prev = wfracLocks.get(dev.id) ?? Promise.resolve();
+  const next = prev.catch(() => {}).then(run);
+  wfracLocks.set(
+    dev.id,
+    next.catch(() => {}),
+  );
+  await next;
+}
+
+async function wfracPollLoop(): Promise<void> {
+  const units = [...devices.values()].filter((d) => d.type === "wfrac");
+  if (!units.length) return;
+  if (DEMO) {
+    // Seed plausible virtual state once; /api/wfrac updates it in memory.
+    for (const dev of units) {
+      applyWfracStatus(dev, {
+        operation: dev.on,
+        mode: "cool",
+        presetTempC: 24,
+        indoorTempC: 25.5,
+        outdoorTempC: 31,
+        fan: "auto",
+        compressorDemand: dev.on,
+        errorCode: 0,
+      });
+    }
+    logEvent("demo mode: virtual WF-RAC aircons seeded (no network)");
+    return;
+  }
+  const pollS = Math.max(10, Number(CONFIG.wfrac?.poll_seconds || 30));
+  for (;;) {
+    for (const dev of units) {
+      try {
+        const st = await wfracClient.status(dev.ip!, dev.aircon_id);
+        if (applyWfracStatus(dev, st)) {
+          state.version++;
+          logEvent(
+            `wfrac ${dev.name}: ${st.operation ? "ON" : "OFF"} ${st.mode} set ${st.presetTempC}°C in ${st.indoorTempC}°C out ${st.outdoorTempC}°C fan ${st.fan}`,
+          );
+          publishAllState("wfrac-poll");
+        }
+      } catch (e) {
+        if (dev.available)
+          logEvent(`wfrac ${dev.name} unreachable (${dev.ip}:51443) — ${e}`);
+        if (dev.available !== false) {
+          dev.available = false;
+          state.version++;
+        }
+      }
+    }
+    await new Promise((r) => setTimeout(r, pollS * 1000));
+  }
+}
+
 // ------------------------------------------------------------- state machine
 function setModeLocked(newMode: string, why: string): boolean {
   if (state.mode !== newMode) {
@@ -1504,6 +1681,8 @@ function onMqttMessage(topic: string, payloadRaw: string): void {
       if (d.type === "climate") {
         const v = Number(p);
         if (!Number.isNaN(v)) d.value = v;
+      } else if (d.type === "wfrac") {
+        // WF-RAC state comes from polling the unit, never MQTT.
       } else d.on = p === d.payload_on;
       state.version++;
       logEvent(`device ${d.id} state <- ${p} (${topic})`);
@@ -1980,6 +2159,13 @@ function publicState(): any {
       unit: d.unit,
       on: d.on,
       value: d.value,
+      ac_mode: d.ac_mode,
+      fan: d.fan,
+      preset_temp_c: d.preset_temp_c,
+      indoor_temp_c: d.indoor_temp_c,
+      outdoor_temp_c: d.outdoor_temp_c,
+      compressor_demand: d.compressor_demand,
+      error_code: d.error_code,
       brightness_pct: d.brightness_pct,
       kelvin: d.kelvin,
       hue: d.hue,
@@ -2330,6 +2516,23 @@ async function handlePost(path: string, req: Request): Promise<Response> {
           : `no LIFX acknowledgement from ${dev.ip}:56700 — the portal host must be on the same LAN/VLAN as the bulb`,
       });
     }
+    if (dev && dev.type === "wfrac") {
+      try {
+        await wfracApply(dev, { operation: on });
+        state.version++;
+        logEvent(`wfrac ${dev.name} power -> ${on ? "ON" : "OFF"} (verified)`);
+        publishAllState("light");
+        return jsonRes({ ok: true, id: dev.id, on: dev.on, via: "wfrac" });
+      } catch (e) {
+        publishAllState("light");
+        return jsonRes({
+          ok: false,
+          id: dev.id,
+          on: dev.on,
+          error: `aircon ${dev.name} (${dev.ip}:51443): ${e}`,
+        });
+      }
+    }
     if (dev && dev.type !== "climate") {
       dev.on = on;
       state.version++;
@@ -2385,6 +2588,97 @@ async function handlePost(path: string, req: Request): Promise<Response> {
     }
     logEvent(`lifx api: unknown/non-lifx device ${data.id}`);
     return jsonRes({ ok: false, error: "unknown/non-lifx device" });
+  } else if (path === "/api/wfrac") {
+    const dev = devices.get(String(data.id || ""));
+    const action = String(data.action || "set");
+    state.last_touch = Math.floor(Date.now() / 1000);
+    if (!dev || dev.type !== "wfrac") {
+      return jsonRes({ ok: false, error: "unknown/non-wfrac device" });
+    }
+    const changes: StateChanges = {};
+    if (action === "power") {
+      changes.operation =
+        typeof data.on === "boolean" ? data.on : !(dev.on === true);
+    } else if (action === "mode") {
+      const mode = String(data.mode || "");
+      if (!(WF_MODES as string[]).includes(mode))
+        return jsonRes({
+          ok: false,
+          error: `mode must be one of ${WF_MODES.join("|")}`,
+        });
+      changes.mode = mode as StateChanges["mode"];
+    } else if (action === "temp") {
+      const v = Number(data.preset_temp_c ?? data.value);
+      if (Number.isNaN(v))
+        return jsonRes({ ok: false, error: "preset_temp_c required" });
+      changes.presetTempC = Math.round(Math.max(16, Math.min(30, v)) * 2) / 2;
+    } else if (action === "fan") {
+      const fan = String(data.fan || "");
+      if (!WF_FANS.includes(fan))
+        return jsonRes({
+          ok: false,
+          error: `fan must be one of ${WF_FANS.join("|")}`,
+        });
+      changes.fan = fan;
+    } else if (action === "set") {
+      if (typeof data.on === "boolean") changes.operation = data.on;
+      if (data.mode !== undefined) {
+        if (!(WF_MODES as string[]).includes(String(data.mode)))
+          return jsonRes({
+            ok: false,
+            error: `mode must be one of ${WF_MODES.join("|")}`,
+          });
+        changes.mode = data.mode;
+      }
+      if (data.preset_temp_c !== undefined || data.value !== undefined) {
+        const v = Number(data.preset_temp_c ?? data.value);
+        if (Number.isNaN(v))
+          return jsonRes({
+            ok: false,
+            error: "preset_temp_c must be a number",
+          });
+        changes.presetTempC = Math.round(Math.max(16, Math.min(30, v)) * 2) / 2;
+      }
+      if (data.fan !== undefined) {
+        if (!WF_FANS.includes(String(data.fan)))
+          return jsonRes({
+            ok: false,
+            error: `fan must be one of ${WF_FANS.join("|")}`,
+          });
+        changes.fan = String(data.fan);
+      }
+    } else {
+      return jsonRes({ ok: false, error: `unknown wfrac action '${action}'` });
+    }
+    if (!Object.keys(changes).length)
+      return jsonRes({ ok: false, error: "nothing to change" });
+    try {
+      await wfracApply(dev, changes);
+      state.version++;
+      logEvent(
+        `wfrac ${dev.name} ${action} -> ${JSON.stringify(changes)} (verified: ${dev.on ? "ON" : "OFF"} ${dev.ac_mode} set ${dev.preset_temp_c}°C)`,
+      );
+      publishAllState("wfrac");
+      return jsonRes({
+        ok: true,
+        id: dev.id,
+        on: dev.on,
+        ac_mode: dev.ac_mode,
+        preset_temp_c: dev.preset_temp_c,
+        indoor_temp_c: dev.indoor_temp_c,
+        outdoor_temp_c: dev.outdoor_temp_c,
+        fan: dev.fan,
+        available: dev.available,
+        via: DEMO ? "virtual" : "wfrac",
+      });
+    } catch (e) {
+      logEvent(`wfrac ${dev.name} ${action} FAILED — ${e}`);
+      return jsonRes({
+        ok: false,
+        id: dev.id,
+        error: `aircon ${dev.name} (${dev.ip}:51443): ${e}`,
+      });
+    }
   } else if (path === "/api/scene") {
     const scene = (CONFIG.scenes || []).find(
       (s) => s.id === String(data.id || ""),
@@ -2606,6 +2900,7 @@ async function handlePost(path: string, req: Request): Promise<Response> {
         errors: string[] = [];
       for (const f of [
         "server.ts",
+        "wfrac.ts",
         "index.html",
         "app.ts",
         "imports.d.ts",
@@ -2967,6 +3262,7 @@ void mqtt.runLoop();
 void fetchWeather();
 void fetchNews();
 void lifxPollLoop();
+void wfracPollLoop();
 setInterval(() => {
   void tvProbeTick();
 }, 60_000);

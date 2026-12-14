@@ -42,7 +42,7 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/$PKG/portal"
 cp -r packaging/wall-portal.service packaging/wall-portal.env.example packaging/install.sh "$STAGE/$PKG/"
 cp INSTALL.md LICENSE "$STAGE/$PKG/"
-for f in app.ts index.html style.css imports.d.ts portal.json package.json; do
+for f in app.ts index.html style.css imports.d.ts portal.json package.json wfrac.ts; do
   cp "portal/$f" "$STAGE/$PKG/portal/"
 done
 chmod +x "$STAGE/$PKG/install.sh"

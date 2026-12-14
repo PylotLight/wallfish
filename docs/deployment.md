@@ -3,7 +3,7 @@
 Short version: **run the portal once (NAS/cluster), make the panel a kiosk
 client, and let the device do only the things that physically need the
 device** — turning its monitor on/off and dimming it. Everything else
-(state, art, LIFX, MQTT, weather/news, notes, voice) runs on the portal.
+(state, art, LIFX, WF-RAC aircon, MQTT, weather/news, notes, voice) runs on the portal.
 
 | Shape | Portal runs on | Update effort | Works offline | Best for |
 | --- | --- | --- | --- | --- |
@@ -22,6 +22,7 @@ were painful.
 | Mode/presence/idle state machine | portal | one truth for every panel |
 | Art proxy/cache, online sources, AI | portal | bandwidth + always-on box |
 | LIFX discovery + commands (UDP 56700) | portal | unicast from the portal's LAN interface |
+| WF-RAC aircon status/control (HTTP :51443) | portal | direct LAN HTTP from the portal host (ADR 0007) |
 | MQTT broker connection | portal | one client, one subscription set |
 | Weather/news, notes, chat, voice proxy | portal | shared across panels |
 | Kiosk window, watchdog, fullscreen | panel | display-side only |
