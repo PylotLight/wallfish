@@ -1,6 +1,6 @@
 {
   "name": "wall-portal",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "private": true,
   "type": "module",
   "description": "Wall Portal — custom digital-art + home-automation wall panel (Bun/TypeScript everywhere).",

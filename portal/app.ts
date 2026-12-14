@@ -738,7 +738,7 @@ $("#setUpdateUrl").addEventListener("change", (e) =>
 );
 const saveMqtt = () =>
   postSettings({
-    mqtt_host: $("#setMqttHost").value.trim() || "mosquitto",
+    mqtt_host: $("#setMqttHost").value.trim() || "127.0.0.1",
     mqtt_port: parseInt($("#setMqttPort").value, 10) || 1883,
   });
 $("#setMqttHost")?.addEventListener("change", saveMqtt);

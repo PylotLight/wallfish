@@ -84,7 +84,7 @@ function diskPortalDir(): string {
 const DISK_PORTAL_DIR = diskPortalDir();
 const ART_DIR = process.env.ART_DIR || "/art";
 // Mutable: Settings can repoint the broker at runtime (reconnects).
-let mqttHost = process.env.MQTT_HOST || "mosquitto";
+let mqttHost = process.env.MQTT_HOST || "127.0.0.1";
 let mqttPort = Number(process.env.MQTT_PORT || "1883");
 const PORT = Number(process.env.PORT || "8080");
 
@@ -326,7 +326,7 @@ const settings: Settings = {
   art_favourites: [],
   news_enabled: false,
   osk_enabled: true,
-  mqtt_host: process.env.MQTT_HOST || "mosquitto",
+  mqtt_host: process.env.MQTT_HOST || "127.0.0.1",
   mqtt_port: Number(process.env.MQTT_PORT || "1883"),
   weather_enabled: true,
   clock_24h: false,

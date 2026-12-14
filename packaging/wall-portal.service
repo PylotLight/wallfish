@@ -11,7 +11,6 @@ Environment=PORT=8099
 # Broker host/port can also be changed live in Settings → System. Values in
 # /etc/wall-portal/env win on restart (EnvironmentFile is read after the
 # Environment= lines below).
-Environment=MQTT_HOST=127.0.0.1
 Environment=MQTT_PORT=1883
 Environment=PORTAL_STATE_FILE=/var/lib/wall-portal/portal-state.json
 Environment=ART_DIR=/var/lib/wall-portal/art
