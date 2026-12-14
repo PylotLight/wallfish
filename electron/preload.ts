@@ -26,4 +26,21 @@ contextBridge.exposeInMainWorld("kioskAPI", {
   applyShellUpdate(): void {
     ipcRenderer.send("wall-shell-update-apply");
   },
+  // Shell version for Settings → System → Updates (the portal page has no
+  // other way to know which panel-app build it is running under).
+  appVersion(): Promise<string> {
+    return ipcRenderer.invoke("app-version");
+  },
+  checkShellUpdate(): void {
+    ipcRenderer.send("wall-shell-update-check");
+  },
+  onShellUpdateCheck(
+    cb: (info: {
+      current: string;
+      result: string;
+      version: string | null;
+    }) => void,
+  ): void {
+    ipcRenderer.on("wall-shell-update-check-result", (_e, info) => cb(info));
+  },
 });

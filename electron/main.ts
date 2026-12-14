@@ -651,6 +651,20 @@ function registerReady(): void {
       openExternalWindow(String(url || "")),
     );
 
+    // Settings → System: shell version display + manual update check with
+    // feedback (previously the shell only checked in the background, so
+    // "Check now" appeared to do nothing for the panel app itself).
+    ipcMain.handle("app-version", () => app.getVersion());
+    ipcMain.on("wall-shell-update-check", async () => {
+      const result = await shellCheckForUpdate();
+      if (win && !win.isDestroyed())
+        win.webContents.send("wall-shell-update-check-result", {
+          current: app.getVersion(),
+          result,
+          version: stagedShellUpdate?.version || null,
+        });
+    });
+
     ipcMain.on("wall-touch", (_e, source) => {
       if (blanked) {
         blanked = false;
@@ -709,21 +723,19 @@ function cmpVer(a: string, b: string): number {
   }
   return 0;
 }
-async function shellCheckForUpdate(): Promise<void> {
-  if (
-    shellUpdateChecking ||
-    stagedShellUpdate ||
-    !CFG.updateCheckEnabled ||
-    SHOT_PREFIX
-  )
-    return;
+// Returns a short status for the manual Settings check:
+// "available" | "up-to-date" | "checking" | "disabled" | "failed:<msg>".
+async function shellCheckForUpdate(): Promise<string> {
+  if (stagedShellUpdate) return "available";
+  if (shellUpdateChecking) return "checking";
+  if (!CFG.updateCheckEnabled || SHOT_PREFIX) return "disabled";
   const root = shellRoot();
   const arch = process.arch;
   if (!root || (arch !== "x64" && arch !== "arm64")) {
     console.log(
       "[shell-update] disabled (not a packaged versioned install; see INSTALL.md)",
     );
-    return;
+    return "disabled";
   }
   shellUpdateChecking = true;
   let staging: string | undefined;
@@ -746,7 +758,7 @@ async function shellCheckForUpdate(): Promise<void> {
     const current = app.getVersion();
     if (!entry) {
       console.log("[shell-update] manifest has no shell section");
-      return;
+      return "failed:manifest has no shell section";
     }
     if (
       !/^\d+\.\d+\.\d+$/.test(latest) ||
@@ -755,7 +767,7 @@ async function shellCheckForUpdate(): Promise<void> {
       throw new Error("Invalid shell version or missing SHA-256");
     if (cmpVer(latest, current) <= 0) {
       console.log(`[shell-update] up to date (v${current})`);
-      return;
+      return "up-to-date";
     }
     console.log(
       `[shell-update] v${latest} available (current v${current}); downloading…`,
@@ -830,11 +842,13 @@ async function shellCheckForUpdate(): Promise<void> {
     console.log(`[shell-update] staged v${latest} at ${dest}`);
     if (CFG.autoApplyUpdate) {
       applyStagedShellUpdate();
-      return;
+      return "available";
     }
     notifyShellUpdate();
+    return "available";
   } catch (e: any) {
     console.log(`[shell-update] check failed: ${e.message}`);
+    return `failed:${e.message}`;
   } finally {
     shellUpdateChecking = false;
     if (staging) fs.rmSync(staging, { recursive: true, force: true });

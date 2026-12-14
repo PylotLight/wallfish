@@ -272,18 +272,21 @@
             </div>
             <div class="set-block">
               <span class="set-label">Updates</span>
+              <div class="set-row"><span>Panel app (this screen)</span><span class="muted" id="setShellVersion">—</span></div>
+              <div class="set-row"><span>Portal server</span><span class="muted" id="setPortalVersion">—</span></div>
+              <div class="set-inputs" id="setShellUpdate" hidden>
+                <button type="button" id="setShellCheck">Check panel app update</button>
+                <span class="muted" id="setShellUpdateStatus">—</span>
+                <button type="button" id="setShellUpdateApply" hidden>Restart panel app</button>
+              </div>
               <input class="txt-input" id="setUpdateUrl" data-kbd placeholder="Update manifest URL (…/manifest.json)">
               <div class="set-inputs">
                 <button type="button" id="setUpdatePreset">Use GitHub releases</button>
-                <button type="button" id="setUpdateCheck">Check now</button>
-                <button type="button" id="setUpdateApply" hidden>Update now</button>
+                <button type="button" id="setUpdateCheck">Check portal update</button>
+                <button type="button" id="setUpdateApply" hidden>Update portal now</button>
                 <span id="setUpdateStatus" class="muted">—</span>
               </div>
-              <p class="set-note">Prefilled with the GitHub release manifest — leave it as-is unless you mirror releases yourself. No typing needed.</p>
-              <div class="set-inputs" id="setShellUpdate" hidden>
-                <span class="muted" id="setShellUpdateStatus"></span>
-                <button type="button" id="setShellUpdateApply">Restart panel app</button>
-              </div>
+              <p class="set-note">Two different things update separately: the <b>panel app</b> (this screen's shell, offered with a restart banner when ready) and the <b>portal server</b> (the cluster/NAS/NAS-hosted brain). The manifest field is prefilled with GitHub releases — leave it as-is unless you mirror releases yourself.</p>
             </div>
             <div class="set-block">
               <span class="set-label">Online art sources (proxied + cached by the server)</span>

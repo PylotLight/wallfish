@@ -202,6 +202,11 @@ const PANEL_VIEWS = [
 ];
 let panelView = "controls";
 let prevServerMode = "";
+// Last time THIS client expressed intent (tap/overlay/panel open). Polls
+// lag the server by up to ~1.5s, so a dashboard transition landing just
+// after our own tap can look external; renderView uses this to avoid
+// spontaneously popping the panel open over a just-favourited artwork.
+let lastLocalIntentAt = 0;
 function panelOpen(): boolean {
   return !$("#dashMode")?.hidden;
 }
@@ -228,6 +233,7 @@ function showPanelView(view: string) {
 function openPanel(view?: string) {
   const dm = $("#dashMode");
   if (!dm) return;
+  lastLocalIntentAt = Date.now();
   dm.hidden = false;
   setForecastOpen(false);
   hideOverlay();
@@ -253,10 +259,15 @@ function renderView() {
   } else if (
     serverMode === "dashboard" &&
     prevServerMode !== "dashboard" &&
-    !panelOpen()
+    !panelOpen() &&
+    Date.now() - lastLocalIntentAt > 5000
   ) {
-    // Another client/Electron touch switched the server to dashboard:
-    // reveal the panel once. Local closes aren't overridden (no transition).
+    // Another client switched the server to dashboard: reveal the panel
+    // once. Suppressed right after local intent (tap/favourite/panel
+    // close) because our own poll may still be catching up with a
+    // transition we caused — that race popped the panel open by itself
+    // ~1s after favouriting. Local closes aren't overridden either way
+    // (no transition while the server stays in dashboard).
     openPanel("controls");
   }
   prevServerMode = serverMode;
@@ -298,6 +309,7 @@ function applyPresenceUI(on) {
 let overlayShown = false;
 let overlayTimer: ReturnType<typeof setTimeout> | null = null;
 function showOverlay() {
+  lastLocalIntentAt = Date.now();
   setForecastOpen(false);
   overlayShown = true;
   const ov = $("#artOverlay");
@@ -326,6 +338,7 @@ function resetOverlayTimer() {
   overlayTimer = setTimeout(hideOverlay, sec * 1000);
 }
 function onTouch(source: string, ev?: any) {
+  lastLocalIntentAt = Date.now();
   try {
     (window as any).kioskAPI?.touch?.(source);
   } catch (e) {
@@ -336,7 +349,13 @@ function onTouch(source: string, ev?: any) {
       "#artOverlay, #dashMode, #notifSheet, #osk, #cornerInfo, #artWeatherBox",
     ),
   );
-  if (serverMode === "art") {
+  // The panel is local UI, so backdrop tap semantics are the same whether
+  // the server sits in art or dashboard (dashboard just means some client
+  // visited the panel within the idle window, possibly before a manual
+  // close). Previously dashboard fell through to openPanel() below, so a
+  // single tap after closing the panel skipped the overlay entirely and
+  // popped the panel straight back up.
+  if (serverMode === "art" || serverMode === "dashboard") {
     if (inOverlay) {
       resetOverlayTimer();
       post("/api/touch", { source, intent: "overlay" });
@@ -1019,15 +1038,42 @@ $("#setUpdatePreset")?.addEventListener("click", async () => {
   poll();
 });
 $("#setUpdateCheck").addEventListener("click", async () => {
-  $("#setUpdateStatus").textContent = "Checking…";
-  await post("/api/update/check", {});
+  const st = $("#setUpdateStatus");
+  if (st) st.textContent = "Checking portal…";
+  const r = await post("/api/update/check", {});
+  const u = r?.update || {};
+  if (st)
+    st.textContent =
+      u.available && u.latest?.version
+        ? `Portal v${u.latest.version} available`
+        : u.error
+          ? `Portal check failed: ${u.error}`
+          : `Portal up to date ✓ (v${r?.version || serverState?.version || "?"})`;
   poll();
 });
 // Shell (Electron panel app) self-update: main process stages the new
 // release in the background and notifies us here; applying flips the
 // versioned symlink and relaunches the shell.
 try {
-  (window as any).kioskAPI?.onShellUpdate?.((info: any) => {
+  const api = (window as any).kioskAPI;
+  if (api?.appVersion) {
+    api
+      .appVersion()
+      .then((v: string) => {
+        const el = $("#setShellVersion");
+        // Unpackaged/dev runs report the Electron library version here;
+        // packaged installs stamp the real shell version in resources/app.
+        if (el && v)
+          el.textContent = v === api.electronVersion ? "dev build" : `v${v}`;
+      })
+      .catch(() => {});
+    const row = $("#setShellUpdate");
+    if (row) row.hidden = false;
+  } else {
+    const el = $("#setShellVersion");
+    if (el) el.textContent = "— (browser)";
+  }
+  api?.onShellUpdate?.((info: any) => {
     const b = $("#shellUpdateBanner");
     const t = $("#shellUpdateText");
     const text = `Panel app v${info.current} → v${info.version} ready`;
@@ -1035,8 +1081,34 @@ try {
     if (b) b.hidden = false;
     $("#setShellUpdateStatus").textContent = text;
     $("#setShellUpdate").hidden = false;
+    const ab = $("#setShellUpdateApply");
+    if (ab) ab.hidden = false;
+  });
+  api?.onShellUpdateCheck?.((info: any) => {
+    const st = $("#setShellUpdateStatus");
+    if (!st) return;
+    if (info.result === "up-to-date")
+      st.textContent = `Panel app up to date ✓ (v${info.current})`;
+    else if (info.result === "available")
+      st.textContent = `Panel app v${info.version} ready — restart to apply`;
+    else if (info.result === "checking") st.textContent = "Checking panel app…";
+    else if (info.result === "disabled")
+      st.textContent = "Panel app updates unavailable in this install";
+    else
+      st.textContent = `Panel app check failed: ${String(info.result).replace(/^failed:/, "")}`;
   });
 } catch {}
+$("#setShellCheck")?.addEventListener("click", () => {
+  const st = $("#setShellUpdateStatus");
+  const api = (window as any).kioskAPI;
+  if (!api?.checkShellUpdate) {
+    if (st)
+      st.textContent = "Panel app check is only available in the panel app";
+    return;
+  }
+  if (st) st.textContent = "Checking panel app…";
+  api.checkShellUpdate();
+});
 function restartPanelApp() {
   try {
     (window as any).kioskAPI?.applyShellUpdate();
@@ -1575,6 +1647,8 @@ function applyServerSettings(s) {
   }
   const setApply = $("#setUpdateApply");
   if (setApply) setApply.hidden = !(upd.available && upd.latest?.version);
+  const pv = $("#setPortalVersion");
+  if (pv && s.version) pv.textContent = `v${s.version}`;
   const ust = $("#setUpdateStatus");
   if (ust && focused !== ust) {
     ust.textContent = !upd.configured
@@ -1584,7 +1658,7 @@ function applyServerSettings(s) {
         : upd.error
           ? `check failed: ${upd.error}`
           : upd.checked_at
-            ? "Up to date ✓"
+            ? `Portal up to date ✓ (v${s.version || "?"})`
             : "—";
   }
 }
@@ -2700,6 +2774,11 @@ function endGesture(e: any, cancelled: boolean) {
           (window as any).kioskAPI?.touch?.("double-tap");
         } catch {}
         void toggleArtFavourite();
+        // Consume the overlay-shown state tap #1 created: the next single
+        // tap should show the overlay afresh, not count as tap #2 into
+        // the panel. (The ♥ button path keeps the overlay up, as intended
+        // there; the favourite toast + chip carry the feedback here.)
+        hideOverlay();
         return;
       }
       lastArtTap = { t: now, x: e.clientX, y: e.clientY };

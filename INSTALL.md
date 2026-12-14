@@ -34,9 +34,14 @@ and monitor wake work on that board. The tarball layout is the same.
 
 The app checks GitHub Releases automatically and offers **Restart panel
 app** once an update has been verified and staged. You can also restart
-from **Settings → System → Updates** after dismissing the prompt. A shell
-feed mirror can be set locally with `WALL_UPDATE_URL`; the web Settings
-field changes the portal feed only. Your portal URL stays
+from **Settings → System → Updates** after dismissing the prompt, or tap
+**Check panel app update** there any time to check on demand (it reports
+up-to-date / available / failed inline). That screen also shows both
+versions clearly: the panel app running on this screen and the portal
+server version. A shell feed mirror can be set locally with
+`WALL_UPDATE_URL`; the web Settings field changes the portal feed only,
+and **Check portal update** / **Update portal now** there act on the
+portal, not this screen's shell. Your portal URL stays
 in `~/.config/wallfish/portal-url`; optional local display command exports
 (`WALL_BLANK_CMD`, `WALL_UNBLANK_CMD`, `WALL_DIM_CMD`) go in
 `~/.config/wallfish/display.env`. For a manual rollback, quit the app and

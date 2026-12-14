@@ -3305,7 +3305,10 @@ const server = Bun.serve({
         (p === "/" || p === "/index.html" || p === "/style.css")
       ) {
         const fp = staticFile(p);
-        if (fp) return new Response(Bun.file(fp));
+        if (fp)
+          return new Response(Bun.file(fp), {
+            headers: { "Cache-Control": "no-store" },
+          });
       }
       return new Response("not found", { status: 404 });
     } catch (e) {
