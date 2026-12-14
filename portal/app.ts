@@ -196,6 +196,7 @@ const PANEL_VIEWS = [
   "app-japanese",
   "app-voice",
   "app-maps",
+  "app-showflow",
   "app-chat",
   "app-ai",
 ];
@@ -220,6 +221,7 @@ function showPanelView(view: string) {
   if (view === "app-notes") loadNotes();
   if (view === "app-japanese") renderJapanese();
   if (view === "app-chat") loadChat();
+  if (view === "app-showflow") void loadShowflow();
   if (view === "status" && serverState) renderStatus(serverState);
 }
 function openPanel(view?: string) {
@@ -1633,6 +1635,12 @@ const APPS = [
   },
   { id: "maps", name: "Maps", icon: "pin", desc: "Google Maps, large-screen" },
   {
+    id: "showflow",
+    name: "TV calendar",
+    icon: "video",
+    desc: "What’s on today, upcoming episodes and latest grabs",
+  },
+  {
     id: "chat",
     name: "Chat",
     icon: "chat",
@@ -1664,6 +1672,136 @@ function renderApps(s) {
     grid.appendChild(el);
   }
 }
+
+// --- ShowFlow
+let showflowTab = "today";
+let showflowData: any;
+let showflowLoading = false;
+let showflowError = "";
+
+async function loadShowflow() {
+  if (showflowLoading) return;
+  showflowLoading = true;
+  renderShowflow();
+  try {
+    const response = await fetch("/api/showflow", {
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) throw new Error();
+    showflowData = await response.json();
+    showflowError = "";
+  } catch {
+    showflowError = "Couldn’t reach the portal for ShowFlow updates.";
+  } finally {
+    showflowLoading = false;
+    renderShowflow();
+  }
+}
+
+function renderShowflow() {
+  const list = $("#showflowList");
+  const status = $("#showflowStatus");
+  const grabs = showflowTab === "grabs";
+  const feed = showflowData?.[grabs ? "grabs" : "calendar"];
+  const problem = showflowError || feed?.error;
+  list.replaceChildren();
+  status.textContent = problem
+    ? `${problem}${feed?.updatedAt ? " · Showing last successful fetch" : ""}`
+    : showflowLoading && !feed
+      ? "Loading ShowFlow…"
+      : showflowData?.configured === false
+        ? "ShowFlow isn’t available on this portal."
+        : "";
+  if (!feed?.updatedAt) return;
+
+  const timeZone = serverState?.settings?.weather_location?.timezone;
+  let day: Intl.DateTimeFormat;
+  try {
+    day = new Intl.DateTimeFormat("sv-SE", { timeZone, dateStyle: "short" });
+  } catch {
+    day = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short" });
+  }
+  const zone = day.resolvedOptions().timeZone;
+  const time = new Intl.DateTimeFormat(undefined, {
+    timeZone: zone,
+    timeStyle: "short",
+    hour12: !serverState?.settings?.clock_24h,
+  });
+  const date = new Intl.DateTimeFormat(undefined, {
+    weekday: "long",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+  const today = day.format(new Date());
+  const limit = new Date(`${today}T00:00:00Z`);
+  limit.setUTCDate(limit.getUTCDate() + 14);
+  const end = limit.toISOString().slice(0, 10);
+  const groups = new Map<string, string[]>();
+  const rows = feed.items.map((item) => ({
+    item,
+    stamp: Date.parse(grabs ? item.grabbedAt : item.airDate),
+  }));
+  rows.sort((a, b) =>
+    grabs
+      ? (b.stamp || 0) - (a.stamp || 0)
+      : (a.stamp || Infinity) - (b.stamp || Infinity),
+  );
+  for (const { item, stamp } of rows) {
+    // Preserve a date-only air date as a calendar date, rather than midnight UTC.
+    const dateOnly = !grabs && /^\d{4}-\d\d-\d\d$/.test(item.airDate || "");
+    const key = dateOnly
+      ? item.airDate
+      : Number.isFinite(stamp)
+        ? day.format(stamp)
+        : "";
+    if (
+      !grabs &&
+      (showflowTab === "today" ? key !== today : key < today || key >= end)
+    )
+      continue;
+    const code =
+      Number.isInteger(item.season) && Number.isInteger(item.episode)
+        ? `S${String(item.season).padStart(2, "0")}E${String(item.episode).padStart(2, "0")}`
+        : "";
+    const title =
+      item.showTitle || (grabs ? item.releaseTitle : "") || "Unknown show";
+    const detail = [
+      code,
+      grabs ? item.showTitle && item.releaseTitle : item.episodeTitle,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const badge = grabs ? item.status : item.available ? "In library" : "";
+    const row = `<article class="showflow-row">
+      <div><strong>${escapeHtml(title)}</strong><div class="muted">${escapeHtml(detail)}</div></div>
+      <span class="showflow-meta">${key && !dateOnly ? time.format(stamp) : ""}${badge ? ` <span class="chip">${escapeHtml(String(badge))}</span>` : ""}</span>
+    </article>`;
+    const group = groups.get(key) || [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  list.innerHTML = groups.size
+    ? [...groups]
+        .map(
+          ([key, rows]) =>
+            `<h3 class="sub-title">${key === today ? "Today" : key ? date.format(new Date(`${key}T00:00:00Z`)) : "Date unknown"}</h3>${rows.join("")}`,
+        )
+        .join("")
+    : `<p class="muted">${grabs ? "No recent grabs." : showflowTab === "today" ? "Nothing scheduled today." : "Nothing scheduled in the next 14 days."}</p>`;
+}
+
+for (const tab of $$("[data-showflow-tab]")) {
+  tab.addEventListener("click", () => {
+    showflowTab = tab.dataset.showflowTab;
+    for (const button of $$("[data-showflow-tab]"))
+      button.setAttribute("aria-pressed", String(button === tab));
+    renderShowflow();
+  });
+}
+setInterval(() => {
+  if (panelView === "app-showflow" && panelOpen()) void loadShowflow();
+}, 60_000);
 
 // --- Notes (server-persisted)
 let notesCache: any[] = [];

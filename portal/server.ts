@@ -384,6 +384,7 @@ const settings: Settings = {
     maps: false,
     chat: false,
     ai: false,
+    showflow: !DEMO && Boolean(process.env.SHOWFLOW_URL),
   },
   voice: {
     whisper_base_url: "", // e.g. http://nas:8000/v1 (faster-whisper-server, OpenAI-compatible)
@@ -2204,6 +2205,80 @@ function publicState(): any {
 const jsonRes = (obj: unknown) =>
   Response.json(obj, { headers: { "Cache-Control": "no-store" } });
 
+// Only project fields used by the panel; upstream responses contain file paths,
+// indexer details and failure diagnostics.
+const showflowUrl = DEMO ? "" : process.env.SHOWFLOW_URL?.trim();
+const showflowFeed = {
+  calendar: {
+    items: [] as unknown[],
+    updatedAt: null as number | null,
+    error: "",
+  },
+  grabs: {
+    items: [] as unknown[],
+    updatedAt: null as number | null,
+    error: "",
+  },
+};
+let showflowRefresh: Promise<void[]> | undefined;
+let showflowCheckedAt = 0;
+
+async function refreshShowflowFeed(
+  key: keyof typeof showflowFeed,
+  endpoint: string,
+  project: (row: any) => unknown,
+) {
+  const feed = showflowFeed[key];
+  try {
+    const response = await fetch(new URL(endpoint, showflowUrl), {
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const payload = await response.json();
+    const items = key === "calendar" ? payload : payload?.items;
+    if (!Array.isArray(items)) throw new Error("Unexpected response");
+    feed.items = items
+      .filter((row) => row && typeof row === "object")
+      .map(project);
+    feed.updatedAt = Date.now();
+    feed.error = "";
+  } catch {
+    feed.error =
+      key === "calendar" ? "Calendar unavailable" : "Latest grabs unavailable";
+  }
+}
+
+async function showflowState() {
+  if (!showflowUrl || !settings.apps_enabled.showflow)
+    return { configured: false };
+  if (!showflowRefresh && Date.now() - showflowCheckedAt >= 60_000) {
+    showflowRefresh = Promise.all([
+      refreshShowflowFeed("calendar", "/api/calendar?days=15&past=1", (ep) => ({
+        showTitle: ep.showTitle,
+        episodeTitle: ep.episodeTitle,
+        season: ep.season,
+        episode: ep.episode,
+        airDate: ep.airDate,
+        available: Boolean(ep.file || ep.filePath),
+      })),
+      refreshShowflowFeed("grabs", "/api/grabs?limit=20", (grab) => ({
+        showTitle: grab.showTitle,
+        season: grab.seasonNumber,
+        episode: grab.episodeNumber,
+        releaseTitle: grab.releaseTitle,
+        status: grab.status,
+        grabbedAt: grab.grabbedAt,
+      })),
+    ]).finally(() => {
+      showflowCheckedAt = Date.now();
+      showflowRefresh = undefined;
+    });
+  }
+  await showflowRefresh;
+  return { configured: true, ...showflowFeed };
+}
+
 // ---------------------------------------------------------------------- HTTP
 // Static UI comes from disk when present: that is what makes a copied
 // index.html/style.css take effect on a compiled install (the embedded copies
@@ -3017,6 +3092,8 @@ const server = Bun.serve({
         return jsonRes(publicState());
 
       if (req.method === "GET" && p === "/api/notes") return jsonRes(notes);
+      if (req.method === "GET" && p === "/api/showflow")
+        return jsonRes(await showflowState());
 
       if (req.method === "GET" && p === "/api/chat/telegram") {
         const token = settings.chat.telegram_bot_token,

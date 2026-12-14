@@ -120,6 +120,7 @@ spec:
             - {name: MQTT_HOST, value: mosquitto}
             - {name: MQTT_PORT, value: "1883"}
             - {name: TZ, value: Australia/Melbourne}
+            - {name: SHOWFLOW_URL, value: "http://showflow.showflow.svc.cluster.local"}
             # Optional: set via a Secret to enable the Immich art proxy in portal.json
             # - {name: IMMICH_API_KEY, valueFrom: {secretKeyRef: {name: immich-api, key: api-key}}}
           ports:

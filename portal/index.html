@@ -221,6 +221,7 @@
               <label class="set-row"><span>Japanese study</span><input type="checkbox" class="app-toggle" data-app="japanese" checked></label>
               <label class="set-row"><span>Voice assistant</span><input type="checkbox" class="app-toggle" data-app="voice" checked></label>
               <label class="set-row"><span>Maps</span><input type="checkbox" class="app-toggle" data-app="maps"></label>
+              <label class="set-row"><span>TV calendar (ShowFlow)</span><input type="checkbox" class="app-toggle" data-app="showflow"></label>
               <label class="set-row"><span>Chat (Telegram / Discord)</span><input type="checkbox" class="app-toggle" data-app="chat"></label>
               <label class="set-row"><span>AI search</span><input type="checkbox" class="app-toggle" data-app="ai"></label>
             </div>
@@ -357,6 +358,17 @@
             <button type="button" class="chip-btn" data-voice-cmd="What time is it">What time is it</button>
             <button type="button" class="chip-btn" data-voice-cmd="What's the weather?">Weather</button>
           </div>
+        </section>
+
+        <section id="page-app-showflow" class="page scroll" hidden>
+          <h2 class="page-title">TV calendar</h2>
+          <nav class="tabbar" aria-label="ShowFlow views">
+            <button type="button" data-showflow-tab="today" aria-pressed="true">Today</button>
+            <button type="button" data-showflow-tab="calendar" aria-pressed="false">Next 14 days</button>
+            <button type="button" data-showflow-tab="grabs" aria-pressed="false">Latest grabs</button>
+          </nav>
+          <p id="showflowStatus" class="muted" role="status"></p>
+          <div id="showflowList"></div>
         </section>
 
         <section id="page-app-maps" class="page fill" hidden>

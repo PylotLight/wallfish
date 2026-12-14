@@ -169,6 +169,9 @@ select, input[type="number"] { background: #26282e; color: #ececf0; border: 1px 
 .tabbar { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; }
 .tabbar button { border-radius: 999px; padding: 9px 18px; font-size: clamp(13px, 1.5cqw, 19px); }
 .tabbar button.active { background: rgba(255,255,255,.24); }
+.tabbar button[aria-pressed="true"] { background: rgba(255,255,255,.24); }
+.showflow-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 16px; margin: 8px 0; border-radius: 14px; background: rgba(255,255,255,.09); overflow-wrap: anywhere; }
+.showflow-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; font-variant-numeric: tabular-nums; }
 .tabbar.small button { padding: 6px 14px; font-size: .88em; }
 .set-pane { display: block; }
 

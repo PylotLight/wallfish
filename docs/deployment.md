@@ -1,5 +1,12 @@
 # Deployment shapes
 
+The **TV calendar** app reads ShowFlow from the portal server. The LAN
+k3s deployment points `SHOWFLOW_URL` at the internal ShowFlow service.
+For another install, set `SHOWFLOW_URL` to the base URL reachable from
+that portal host. The app reads scheduled episodes and recent grabs;
+calendar dates use the portal’s configured location timezone. The public
+demo does not connect to ShowFlow.
+
 Short version: **run the portal once (NAS/cluster), make the panel a kiosk
 client, and let the device do only the things that physically need the
 device** — turning its monitor on/off and dimming it. Everything else
