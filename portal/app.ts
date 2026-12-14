@@ -505,7 +505,10 @@ function renderCornerInfo(s) {
         ? `${escapeHtml(d.name)} <span class="cc-dim">unreachable</span>`
         : `${escapeHtml(d.name)} <span class="cc-dim">${fmtT(d.indoor_temp_c)} · ${d.ac_mode ?? "?"}${d.on ? ` set ${fmtT(d.preset_temp_c)}` : ""}</span>`;
   }
-  wrap.hidden = overlayShown || wrap.children.length === 0;
+  wrap.hidden =
+    overlayShown ||
+    wrap.children.length === 0 ||
+    serverState?.settings?.corner_info_enabled === false;
 }
 $("#cornerInfo")?.addEventListener("click", () => openPanel("controls"));
 document.addEventListener("keydown", (e) => {
@@ -1052,6 +1055,38 @@ $("#setBrightness")?.addEventListener("change", async (e: any) => {
   });
   poll();
 });
+$("#setSuspendBtn")?.addEventListener("click", async () => {
+  if (
+    !confirm(
+      "Sleep this device? The screen goes black and the panel pauses until the device wakes (power button/touch/keyboard, depending on hardware).",
+    )
+  )
+    return;
+  const api = (window as any).kioskAPI;
+  if (api?.suspendDevice) {
+    api.suspendDevice();
+    return;
+  }
+  const r = await post("/api/remote/device/suspend", {});
+  if (r?.ok === false) flash(r.error || "Suspend request failed");
+});
+for (const [sel, key] of [
+  ["#setTheme", "ui_theme"],
+  ["#setEdgeFrame", "edge_frame_enabled"],
+  ["#setCornerInfo", "corner_info_enabled"],
+] as const) {
+  $(sel)?.addEventListener("change", (e: any) =>
+    postSettings({
+      [key]:
+        typeof e.target.checked === "boolean" && key !== "ui_theme"
+          ? e.target.checked
+          : e.target.value,
+    }),
+  );
+}
+$("#setEdgeStrength")?.addEventListener("change", (e: any) =>
+  postSettings({ edge_frame_strength: parseInt(e.target.value, 10) }),
+);
 const saveMqtt = () =>
   postSettings({
     mqtt_host: $("#setMqttHost").value.trim() || "127.0.0.1",
@@ -1136,6 +1171,12 @@ try {
         method: info.method,
         on: info.on,
         ok: info.ok,
+      });
+    });
+    api.onDeviceSuspendResult?.((info: any) => {
+      void post("/api/device/suspend/result", {
+        ok: info.ok,
+        method: info.method,
       });
     });
     const row = $("#setShellUpdate");
@@ -1909,6 +1950,25 @@ function applyServerSettings(s) {
           }. Screen power: ${hw.power_method || "—"}. TV-on auto-dim (below) overrides while the TV is on.`
         : `No hardware brightness control detected on this device — software (CSS) dimming. Install brightnessctl (internal panel) or ddcutil (HDMI monitor) on the panel device, or set a dim command in the shell config. Screen power: ${hw.power_method || "—"}.`;
   }
+  if (["glass", "night", "dawn", "mono"].includes(st.ui_theme))
+    document.body.dataset.theme = st.ui_theme;
+  const stageEdge = $("#stage");
+  if (stageEdge) {
+    const strength = Number(st.edge_frame_strength ?? 45);
+    stageEdge.style.setProperty(
+      "--edge-blur",
+      st.edge_frame_enabled === false
+        ? "0px"
+        : `${Math.round(2 + (strength / 100) * 12)}px`,
+    );
+    stageEdge.classList.toggle("edge-off", st.edge_frame_enabled === false);
+  }
+  setChk("#setEdgeFrame", st.edge_frame_enabled !== false);
+  setChk("#setCornerInfo", st.corner_info_enabled !== false);
+  setVal("#setTheme", st.ui_theme || "glass");
+  const esSlider = $("#setEdgeStrength");
+  if (esSlider && focused !== esSlider && st.edge_frame_strength !== undefined)
+    esSlider.value = String(st.edge_frame_strength);
   setVal("#setMqttHost", st.mqtt_host);
   setVal("#setMqttPort", st.mqtt_port);
   const mqSt = $("#setMqttStatus");
@@ -2021,11 +2081,37 @@ let remoteAuthed = true;
 let remoteDevSig = "";
 let lastShellCheckAt = 0;
 let lastShellApplyAt = 0;
+let lastShellSuspendAt = 0;
+let lastShellHeartbeat = 0;
+let shellCmdSeeded = false;
 function maybeHandleShellCommands() {
   const su = serverState?.shell_update;
   if (!su) return;
   const api = (window as any).kioskAPI;
   if (!api) return;
+  // Heartbeat: re-report the shell version every minute so the remote
+  // console can show "panel seen Xs ago" (and spot a hung/frozen panel).
+  const now = Date.now();
+  if (api.appVersion && now - lastShellHeartbeat > 60000) {
+    lastShellHeartbeat = now;
+    api
+      .appVersion()
+      .then((v: string) => {
+        if (v && v !== api.electronVersion)
+          void post("/api/shell/info", { version: v });
+      })
+      .catch(() => {});
+  }
+  // Seed on first poll: commands requested before this client loaded (or
+  // before a reload) are stale and must not re-fire — notably suspend,
+  // which would otherwise re-sleep the device right after wake+reload.
+  if (!shellCmdSeeded) {
+    shellCmdSeeded = true;
+    lastShellCheckAt = su.check_requested_at || 0;
+    lastShellApplyAt = su.apply_requested_at || 0;
+    lastShellSuspendAt = su.suspend_requested_at || 0;
+    return;
+  }
   if (su.check_requested_at > lastShellCheckAt) {
     lastShellCheckAt = su.check_requested_at;
     try {
@@ -2036,6 +2122,12 @@ function maybeHandleShellCommands() {
     lastShellApplyAt = su.apply_requested_at;
     try {
       api.applyShellUpdate?.();
+    } catch {}
+  }
+  if (su.suspend_requested_at > lastShellSuspendAt) {
+    lastShellSuspendAt = su.suspend_requested_at;
+    try {
+      api.suspendDevice?.();
     } catch {}
   }
 }
@@ -2091,6 +2183,29 @@ function initRemote() {
     await postSettings({
       display_brightness_pct: parseInt(e.target.value, 10),
     });
+    poll();
+  });
+  $("#remoteSuspend")?.addEventListener("click", async () => {
+    if (
+      !confirm(
+        "Sleep the panel device? Its screen goes black and it stays asleep until woken (power button/touch/keyboard, depending on hardware).",
+      )
+    )
+      return;
+    const st = $("#remoteSuspendStatus");
+    const r = await post("/api/remote/device/suspend", {});
+    if (st)
+      st.textContent = r?.ok
+        ? "Sleep requested — the panel device is suspending…"
+        : `Request failed: ${r?.error || "?"}`;
+    poll();
+  });
+  $("#remoteTheme")?.addEventListener("change", async (e: any) => {
+    await postSettings({ ui_theme: e.target.value });
+    poll();
+  });
+  $("#remoteEdgeFrame")?.addEventListener("change", async (e: any) => {
+    await postSettings({ edge_frame_enabled: e.target.checked });
     poll();
   });
   $("#remoteArtInterval")?.addEventListener("change", async (e: any) => {
@@ -2231,8 +2346,15 @@ function renderRemote(s: any) {
   const demoNote = $("#remoteDemoNote");
   if (demoNote) demoNote.hidden = !s.demo;
   const statusLine = $("#remoteStatusLine");
-  if (statusLine)
-    statusLine.textContent = `Portal v${s.version || "?"} · mode ${s.mode} · up ${fmtUptime(s.uptime_seconds)}`;
+  if (statusLine) {
+    let txt = `Portal v${s.version || "?"} · mode ${s.mode} · up ${fmtUptime(s.uptime_seconds)}`;
+    const seenAt = s.shell_update?.reported_at || 0;
+    if (seenAt) {
+      const ago = Math.max(0, Math.floor(Date.now() / 1000) - seenAt);
+      txt += ` · panel seen ${ago < 60 ? `${ago}s ago` : `${Math.floor(ago / 60)}m ago`}`;
+    }
+    statusLine.textContent = txt;
+  }
   $$("[data-remote-mode]").forEach((b) =>
     b.classList.toggle(
       "active",
@@ -2259,9 +2381,15 @@ function renderRemote(s: any) {
     const hw = s.display_hw || {};
     dispLine.textContent =
       hw.power_method && hw.power_method !== "none"
-        ? `Panel hardware: brightness via ${hw.brightness_method || "—"}, screen power via ${hw.power_method} (Off really blanks the screen).`
+        ? `Panel hardware: brightness via ${hw.brightness_method || "—"}, screen power via ${hw.power_method} (Off really blanks the screen), sleep via ${hw.suspend_method || "—"}${hw.adblock ? ", adblock on" : ""}.`
         : "This panel has no hardware display control — Off/brightness use software dimming/blank only (browser mode).";
   }
+  const themeSel = $("#remoteTheme");
+  if (themeSel && document.activeElement !== themeSel && s.settings?.ui_theme)
+    themeSel.value = s.settings.ui_theme;
+  const edgeChk = $("#remoteEdgeFrame");
+  if (edgeChk && document.activeElement !== edgeChk)
+    edgeChk.checked = s.settings?.edge_frame_enabled !== false;
   renderRemoteDevices(s);
   const reserve = s.art_reservoir;
   const artLine = $("#remoteArtLine");
@@ -3686,6 +3814,10 @@ function organizeSettingsTabs() {
     display: [
       "#setIdle",
       "#setBrightness",
+      "#setTheme",
+      "#setEdgeFrame",
+      "#setEdgeStrength",
+      "#setCornerInfo",
       "#setMat",
       "#setOsk",
       "#setWeather",

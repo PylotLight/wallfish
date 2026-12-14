@@ -132,6 +132,79 @@ function configureGoogleUserAgent(): void {
     console.log(`[maps] Google UA setup failed: ${e.message}`);
   }
 }
+// ------------------------------------------------------------- adblock
+// Built-in domain blocklist for all shell web content (portal page, Maps
+// webview guests, AI-search popups): known ad/tracker hosts are cancelled
+// at the request layer. Deliberately dependency-free (the maintained
+// @ghostery/adblocker-electron engine is the upgrade path if filter-rule
+// support is ever needed); suffix-matched on exact domains so e.g.
+// "downloads." hosts are never caught by an "ads." substring. Disable with
+// WALL_ADBLOCK=0.
+const AD_BLOCK_HOSTS = [
+  "doubleclick.net",
+  "googlesyndication.com",
+  "googleadservices.com",
+  "adservice.google.com",
+  "googletagmanager.com",
+  "google-analytics.com",
+  "connect.facebook.net",
+  "ads.amazon.com",
+  "amazon-adsystem.com",
+  "adnxs.com",
+  "pubmatic.com",
+  "rubiconproject.com",
+  "criteo.com",
+  "taboola.com",
+  "outbrain.com",
+  "mgid.com",
+  "smartadserver.com",
+  "casalemedia.com",
+  "indexww.com",
+  "sharethrough.com",
+  "openx.net",
+  "adsrvr.org",
+  "adroll.com",
+  "quantserve.com",
+  "scorecardresearch.com",
+  "moatads.com",
+  "adsafeprotected.com",
+  "integralads.com",
+  "doubleverify.com",
+  "serving-sys.com",
+  "adtechus.com",
+  "yieldmo.com",
+  "triplelift.com",
+  "gumgum.com",
+  "revcontent.com",
+  "exoclick.com",
+  "popads.net",
+  "propellerads.com",
+  "trafficjunky.net",
+  "ads.yahoo.com",
+];
+let adBlockCount = 0;
+function isAdHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return AD_BLOCK_HOSTS.some((d) => h === d || h.endsWith("." + d));
+}
+function installAdblock(targetSession: Electron.Session, label: string): void {
+  if (process.env.WALL_ADBLOCK === "0") return;
+  targetSession.webRequest.onBeforeRequest((_details, callback) => {
+    try {
+      const u = new URL(_details.url);
+      if (isAdHost(u.hostname)) {
+        adBlockCount++;
+        if (adBlockCount <= 5 || adBlockCount % 50 === 0)
+          console.log(
+            `[adblock] blocked ${u.hostname} (${label}, total ${adBlockCount})`,
+          );
+        callback({ cancel: true });
+        return;
+      }
+    } catch {}
+    callback({});
+  });
+}
 function openExternalWindow(rawUrl: string): void {
   try {
     const u = new URL(rawUrl);
@@ -211,6 +284,8 @@ interface DisplayCaps {
   brightnessMethod: string;
   powerMethod: string;
   backlightDevice: string;
+  suspendMethod: string;
+  adblockEnabled: boolean;
   configuredBlank: boolean;
   configuredUnblank: boolean;
   configuredDim: boolean;
@@ -233,16 +308,23 @@ function displayCaps(): DisplayCaps {
   else if (device && findOnPath("brightnessctl"))
     brightnessMethod = "brightnessctl";
   else if (findOnPath("ddcutil")) brightnessMethod = "ddcutil";
+  const suspendMethod = findOnPath("systemctl")
+    ? "systemctl"
+    : findOnPath("loginctl")
+      ? "loginctl"
+      : "none";
   cachedCaps = {
     brightnessMethod,
     powerMethod,
     backlightDevice: device,
+    suspendMethod,
+    adblockEnabled: process.env.WALL_ADBLOCK !== "0",
     configuredBlank: Boolean(CFG.blankCommand),
     configuredUnblank: Boolean(CFG.unblankCommand),
     configuredDim: Boolean(CFG.dimCommand),
   };
   console.log(
-    `[display] caps: brightness=${brightnessMethod}${device ? ` (${device})` : ""} power=${powerMethod}`,
+    `[display] caps: brightness=${brightnessMethod}${device ? ` (${device})` : ""} power=${powerMethod} suspend=${suspendMethod} adblock=${cachedCaps.adblockEnabled}`,
   );
   return cachedCaps;
 }
@@ -321,6 +403,33 @@ async function applyHwBrightness(target: number): Promise<void> {
     ok,
     method: caps.brightnessMethod,
   });
+}
+// Whole-device suspend (systemctl suspend from the user session; polkit
+// normally allows it for the active local session). Spawned detached — the
+// machine freezes mid-flight, so callers report the result *before* this
+// runs (see the wall-suspend IPC handler).
+function suspendDeviceNow(): boolean {
+  const caps = displayCaps();
+  try {
+    if (caps.suspendMethod === "systemctl") {
+      spawn("systemctl", ["suspend"], {
+        detached: true,
+        stdio: "ignore",
+      }).unref();
+      return true;
+    }
+    if (caps.suspendMethod === "loginctl") {
+      spawn("loginctl", ["suspend"], {
+        detached: true,
+        stdio: "ignore",
+      }).unref();
+      return true;
+    }
+  } catch (e: any) {
+    console.log(`[display] suspend spawn failed: ${e.message}`);
+  }
+  console.log(`[display] suspend unavailable (method=${caps.suspendMethod})`);
+  return false;
 }
 async function applyHwPower(off: boolean): Promise<void> {
   const caps = displayCaps();
@@ -734,6 +843,8 @@ function registerReady(): void {
   app.on("ready", async () => {
     appMenuOff();
     configureGoogleUserAgent();
+    installAdblock(session.defaultSession, "default");
+    installAdblock(session.fromPartition(AI_PARTITION), "ai");
     // Embedded Maps webview guests: Google hosts only (incl. the sign-in
     // flow on accounts.google.com). Links leaving Google open in a popup
     // window instead of navigating the embed away.
@@ -822,6 +933,29 @@ function registerReady(): void {
       brightness: lastBrightnessApplied,
       power: lastPowerApplied,
     }));
+    // Sleep the whole device (suspend). Same sender guard as shell-update
+    // apply: only the portal page in the main window may trigger it. The
+    // result is reported *before* spawning, since suspend freezes the
+    // process immediately.
+    ipcMain.on("wall-suspend", (e) => {
+      if (
+        e.sender !== win?.webContents ||
+        !e.senderFrame ||
+        e.senderFrame !== win.webContents.mainFrame ||
+        new URL(e.senderFrame.url).origin !== portalOrigin()
+      )
+        return;
+      const caps = displayCaps();
+      const ok = caps.suspendMethod !== "none";
+      try {
+        win.webContents.send("wall-device-suspend-result", {
+          ok,
+          method: caps.suspendMethod,
+        });
+      } catch {}
+      console.log(`[display] suspend requested via ${caps.suspendMethod}`);
+      if (ok) setTimeout(() => suspendDeviceNow(), 300);
+    });
     ipcMain.on("wall-shell-update-check", async () => {
       const result = await shellCheckForUpdate();
       if (win && !win.isDestroyed())

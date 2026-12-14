@@ -57,6 +57,15 @@ contextBridge.exposeInMainWorld("kioskAPI", {
   ): void {
     ipcRenderer.on("wall-display-power", (_e, info) => cb(info));
   },
+  // Sleep the whole device (systemctl/logind suspend in the shell).
+  suspendDevice(): void {
+    ipcRenderer.send("wall-suspend");
+  },
+  onDeviceSuspendResult(
+    cb: (info: { ok: boolean; method: string }) => void,
+  ): void {
+    ipcRenderer.on("wall-device-suspend-result", (_e, info) => cb(info));
+  },
   onShellUpdateCheck(
     cb: (info: {
       current: string;

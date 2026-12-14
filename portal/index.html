@@ -22,6 +22,9 @@
 <main>
   <section id="screenWrap">
     <div id="stage">
+      <!-- Edge blur frame: softens/darkens art at the screen edges so the
+           clock/weather/status chips sitting there stay readable. -->
+      <div id="edgeFrame" aria-hidden="true"><i class="edge-top"></i><i class="edge-bottom"></i><i class="edge-left"></i><i class="edge-right"></i></div>
       <!-- ART (minimal: tap once = overlay, tap again = controls) -->
       <div id="artMode" class="mode" hidden>
         <div id="artMat">
@@ -142,7 +145,20 @@
               <span class="set-label">Display brightness (panel screen)</span>
               <input type="range" id="setBrightness" min="10" max="100" step="1" value="100" aria-label="Display brightness percent">
               <p class="set-note" id="setBrightnessNote">—</p>
+              <button type="button" id="setSuspendBtn">Sleep this device</button>
+              <p class="set-note">Full suspend (screen black + device asleep), distinct from display Off above. Wake: power button/touch/keyboard per hardware.</p>
             </div>
+            <label class="set-row"><span>Glass theme</span>
+              <select id="setTheme">
+                <option value="glass">Glass (default)</option>
+                <option value="night">Night</option>
+                <option value="dawn">Dawn</option>
+                <option value="mono">Mono</option>
+              </select>
+            </label>
+            <label class="set-row"><span>Edge blur frame</span><input type="checkbox" id="setEdgeFrame" checked></label>
+            <label class="set-row"><span>Edge blur strength</span><input type="range" id="setEdgeStrength" min="0" max="100" step="1" value="45"></label>
+            <label class="set-row"><span>Status chips at rest (corner glance)</span><input type="checkbox" id="setCornerInfo" checked></label>
             <label class="set-row"><span>Artwork mat (passe-partout)</span>
               <input type="checkbox" id="setMat">
             </label>
@@ -556,6 +572,21 @@
         <input type="range" id="remoteBrightness" min="10" max="100" step="1" value="100">
       </label>
       <p id="remoteDisplayLine" class="muted">—</p>
+      <div class="remote-row">
+        <button type="button" id="remoteSuspend">Sleep device</button>
+      </div>
+      <p id="remoteSuspendStatus" class="muted"></p>
+      <div class="remote-grid">
+        <label class="remote-field">Theme
+          <select id="remoteTheme">
+            <option value="glass">Glass</option>
+            <option value="night">Night</option>
+            <option value="dawn">Dawn</option>
+            <option value="mono">Mono</option>
+          </select>
+        </label>
+        <label class="remote-field remote-check"><input type="checkbox" id="remoteEdgeFrame" checked> Edge blur frame</label>
+      </div>
     </section>
 
     <section class="remote-card">

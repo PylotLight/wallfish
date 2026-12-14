@@ -146,6 +146,13 @@ normal settings UI in that same browser tab.
   (`display_hw`). If it says CSS-only, install `brightnessctl` (Book) or
   `ddcutil` (+ i2c group) on the panel device; explicit
   `WALL_BLANK_CMD`/`WALL_UNBLANK_CMD`/`WALL_DIM_CMD` still override.
+  **Sleep device** (Display card / Settings → Display) goes further:
+  full `systemctl suspend` of the device (result reported to the portal
+  first); wake depends on the hardware (Book: power button/lid/keyboard;
+  SBC: power button/RTC — screen-only wake like touch-on-dpms-off does not
+  apply once suspended). The panel shell also blocks known ad/tracker
+  hosts in all its web content (Maps, AI popups) by default
+  (`WALL_ADBLOCK=0` disables).
 - **Artwork reserve:** the portal keeps a persisted reserve
   (`portal-art-reservoir.json` beside settings) of up to 3,000 unseen
   online pieces, topped up in the background from randomised provider

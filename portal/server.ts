@@ -214,6 +214,7 @@ const DEMO_POST_ALLOW = new Set([
   "/api/shell/info",
   "/api/shell-update/result",
   "/api/display/info",
+  "/api/device/suspend/result",
 ]);
 
 const events: string[] = [];
@@ -333,6 +334,10 @@ interface Settings {
   update: { manifest_url: string };
   remote_password: string;
   display_brightness_pct: number;
+  edge_frame_enabled: boolean;
+  edge_frame_strength: number;
+  ui_theme: string;
+  corner_info_enabled: boolean;
   art_online: {
     enabled: boolean;
     providers: string[];
@@ -416,6 +421,10 @@ const settings: Settings = {
   update: { manifest_url: DEFAULT_MANIFEST_URL },
   remote_password: "",
   display_brightness_pct: 100,
+  edge_frame_enabled: true,
+  edge_frame_strength: 45,
+  ui_theme: "glass",
+  corner_info_enabled: true,
   art_online: {
     enabled: true,
     providers: ["picsum", "wikimedia", "wallhaven"],
@@ -579,6 +588,19 @@ function mergeSettings(p: any): void {
       100,
       settings.display_brightness_pct,
     );
+  if (typeof p.edge_frame_enabled === "boolean")
+    settings.edge_frame_enabled = p.edge_frame_enabled;
+  if (typeof p.corner_info_enabled === "boolean")
+    settings.corner_info_enabled = p.corner_info_enabled;
+  if (p.edge_frame_strength !== undefined)
+    settings.edge_frame_strength = clamp(
+      p.edge_frame_strength,
+      0,
+      100,
+      settings.edge_frame_strength,
+    );
+  if (["glass", "night", "dawn", "mono"].includes(p.ui_theme))
+    settings.ui_theme = p.ui_theme;
   if (typeof p.mqtt_host === "string" && p.mqtt_host.trim())
     settings.mqtt_host = p.mqtt_host.trim().slice(0, 64);
   if (p.mqtt_port !== undefined)
@@ -798,6 +820,9 @@ const shellUpdateState: {
   last_result: string;
   last_version: string;
   last_checked_at: number;
+  suspend_requested_at: number;
+  suspend_last_result: string;
+  suspend_last_at: number;
 } = {
   reported_version: "",
   reported_at: 0,
@@ -806,6 +831,9 @@ const shellUpdateState: {
   last_result: "",
   last_version: "",
   last_checked_at: 0,
+  suspend_requested_at: 0,
+  suspend_last_result: "",
+  suspend_last_at: 0,
 };
 
 // TV presence probe (parked feature: off unless configured; see docs/architecture.md).
@@ -2482,6 +2510,8 @@ const displayHwState: {
   brightness_applied: boolean | null;
   power_on: boolean | null;
   power_applied: boolean | null;
+  suspend_method: string;
+  adblock: boolean | null;
 } = {
   reported_at: 0,
   brightness_method: "",
@@ -2491,6 +2521,8 @@ const displayHwState: {
   brightness_applied: null,
   power_on: null,
   power_applied: null,
+  suspend_method: "",
+  adblock: null,
 };
 
 // Only project fields used by the panel; upstream responses contain file paths,
@@ -3436,8 +3468,30 @@ async function handlePost(path: string, req: Request): Promise<Response> {
     if (typeof data.on === "boolean") displayHwState.power_on = data.on;
     if (typeof data.ok === "boolean" && "on" in data)
       displayHwState.power_applied = data.ok;
+    const sMethod = str("suspend_method") ?? str("suspendMethod");
+    if (sMethod) displayHwState.suspend_method = sMethod;
+    if (typeof data.adblockEnabled === "boolean")
+      displayHwState.adblock = data.adblockEnabled;
+    else if (typeof data.adblock === "boolean")
+      displayHwState.adblock = data.adblock;
     displayHwState.reported_at = Math.floor(Date.now() / 1000);
     return jsonRes({ ok: true });
+  } else if (path === "/api/device/suspend/result") {
+    shellUpdateState.suspend_last_result = data.ok
+      ? "sent"
+      : `failed:${String(data.method || "").slice(0, 32)}`;
+    shellUpdateState.suspend_last_at = Math.floor(Date.now() / 1000);
+    logEvent(
+      `device suspend (from panel): ${shellUpdateState.suspend_last_result}`,
+    );
+    return jsonRes({ ok: true });
+  } else if (path === "/api/remote/device/suspend") {
+    const gate = remoteGate(req);
+    if (gate) return gate;
+    shellUpdateState.suspend_requested_at = Math.floor(Date.now() / 1000);
+    state.version++;
+    logEvent("device suspend requested (remote console)");
+    return jsonRes({ ok: true, shell_update: shellUpdateState });
   } else if (path === "/api/remote/shell-update/check") {
     const gate = remoteGate(req);
     if (gate) return gate;

@@ -833,6 +833,98 @@ body.remote-mode main {
   min-height: 44px;
   accent-color: var(--accent, #7ee2a8);
 }
+.remote-check {
+  flex-direction: row;
+  align-items: center;
+  min-height: 44px;
+}
+.remote-check input {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--accent, #7ee2a8);
+}
+#setEdgeStrength {
+  width: 180px;
+  min-height: 44px;
+  accent-color: var(--accent, #7ee2a8);
+}
+/* Edge blur frame: softened strips over the art edges (chips/menus above). */
+#edgeFrame {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  transition: opacity 0.45s ease;
+}
+#edgeFrame i {
+  position: absolute;
+  display: block;
+  backdrop-filter: blur(var(--edge-blur, 7px)) saturate(1.25) brightness(0.8);
+  -webkit-backdrop-filter: blur(var(--edge-blur, 7px)) saturate(1.25)
+    brightness(0.8);
+}
+.edge-top {
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 15%;
+  -webkit-mask-image: linear-gradient(to bottom, #000 40%, transparent);
+  mask-image: linear-gradient(to bottom, #000 40%, transparent);
+}
+.edge-bottom {
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 15%;
+  -webkit-mask-image: linear-gradient(to top, #000 40%, transparent);
+  mask-image: linear-gradient(to top, #000 40%, transparent);
+}
+.edge-left {
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 11%;
+  -webkit-mask-image: linear-gradient(to right, #000 40%, transparent);
+  mask-image: linear-gradient(to right, #000 40%, transparent);
+}
+.edge-right {
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 11%;
+  -webkit-mask-image: linear-gradient(to left, #000 40%, transparent);
+  mask-image: linear-gradient(to left, #000 40%, transparent);
+}
+#stage.edge-off #edgeFrame {
+  opacity: 0;
+}
+/* Glass themes. */
+body[data-theme="night"] .glass {
+  background: linear-gradient(
+    160deg,
+    rgba(90, 120, 190, 0.22),
+    rgba(8, 14, 32, 0.42)
+  );
+  border-color: rgba(150, 180, 255, 0.38);
+}
+body[data-theme="dawn"] .glass {
+  background: linear-gradient(
+    160deg,
+    rgba(255, 190, 120, 0.24),
+    rgba(64, 32, 18, 0.34)
+  );
+  border-color: rgba(255, 205, 160, 0.42);
+}
+body[data-theme="mono"] .glass {
+  background: linear-gradient(
+    160deg,
+    rgba(210, 210, 215, 0.16),
+    rgba(18, 18, 22, 0.45)
+  );
+  border-color: rgba(220, 220, 225, 0.3);
+  backdrop-filter: blur(18px) saturate(0.15);
+  -webkit-backdrop-filter: blur(18px) saturate(0.15);
+}
 .remote-update-row {
   display: flex;
   justify-content: space-between;

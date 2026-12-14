@@ -58,6 +58,7 @@ plan a weekly Electron restart (timer below) to bound renderer growth.
 | `pollMs` / `WALL_POLL_MS` | 2000 | Mode poll interval |
 | `dimCommand` / `WALL_DIM_CMD` | empty → auto-detect | Hardware brightness template, `{value}` = 5–100 (e.g. `ddcutil setvcp 10 {value}`); when unset the shell auto-detects `brightnessctl`/`ddcutil`, else the renderer CSS-dims |
 | `backlightDevice` / `WALL_BACKLIGHT_DEVICE` | first `/sys/class/backlight` entry | Backlight device for auto brightnessctl (e.g. `intel_backlight`) |
+| `WALL_ADBLOCK=0` | on | Disable the built-in ad/tracker domain blocklist (all shell web sessions) |
 
 **Display control is split**: the *server* decides policy (mode off → blank;
 TV-on → `display_brightness_pct` from settings), the *shell* executes it
@@ -70,7 +71,10 @@ Hyprland (`hyprctl dispatch dpms`) → wlroots/Cage (`wlopm`) → X11
 `ddcutil setvcp 10` (external monitor) → CSS filter for brightness. The
 detected methods + last applied results are reported to the portal
 (`display_hw` in `/api/state`) and shown in Settings/Remote. Explicit
-commands always win. Per-environment equivalents:
+commands always win. **Sleep device** suspends the whole device
+(`systemctl suspend`, else `loginctl`) — reported to the portal first
+because suspend freezes the process; wake is hardware-dependent.
+Per-environment equivalents:
 
 | Environment | Blank | Unblank | Dim |
 |---|---|---|---|
