@@ -1,5 +1,24 @@
 # Deployment shapes
 
+## Data and presence
+
+The k3s deployment stores settings, artwork favourites and notes as atomic
+JSON files on the `wall-portal-state` PVC mounted at `/state`. It uses the
+cluster's default storage class (`local-path` on the current cluster): this
+is node-local storage, **not a backup**, and deleting the PVC may delete its
+data. Back up `/state` independently before node loss or removal. Artwork
+downloads in `/art` remain ephemeral. The unrelated `ha-config` PVC is not
+used or modified.
+
+Presence automation defaults off. The portal starts in art mode, manual
+night/off still works and a touch wakes it. To use a real presence sensor
+later, set `WALL_PRESENCE_ENABLED=1` on the portal and configure its MQTT
+presence topic. With that enabled, no presence causes the panel to sleep.
+
+SQLite is a sensible future option for bounded history and querying, but
+settings and notes do not currently need a database. Migrating them to
+SQLite should include backups and a tested migration from these JSON files.
+
 The **TV calendar** app reads ShowFlow from the portal server. The LAN
 k3s deployment points `SHOWFLOW_URL` at the internal ShowFlow service.
 For another install, set `SHOWFLOW_URL` to the base URL reachable from

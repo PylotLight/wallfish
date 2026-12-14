@@ -35,6 +35,7 @@ import * as dgram from "node:dgram";
 import * as nodePath from "node:path";
 import { fileURLToPath } from "node:url";
 import bundledConfig from "./portal.json" with { type: "json" };
+import { createWeatherFetcher } from "./weather.ts";
 import indexHtmlFile from "./index.html" with { type: "file" };
 import styleCssFile from "./style.css" with { type: "file" };
 import {
@@ -195,6 +196,8 @@ const CONFIG = loadConfig();
 // settings/notes/voice/chat/update writes are refused with 403. This makes
 // the demo safe to expose even though the portal itself has no auth.
 const DEMO = process.env.WALL_DEMO === "1";
+// Presence is opt-in; without sensors the panel rests on art until manually off.
+const PRESENCE_ENABLED = process.env.WALL_PRESENCE_ENABLED === "1";
 const DEMO_POST_ALLOW = new Set([
   "/api/touch",
   "/api/presence",
@@ -264,7 +267,7 @@ for (const s of CONFIG.sensors || []) sensors.set(s.id, { ...s, value: null });
 const START = Math.floor(Date.now() / 1000);
 const state = {
   version: 0,
-  mode: "off",
+  mode: PRESENCE_ENABLED ? "off" : "art",
   manual_off: false,
   presence: false,
   presence_since: START,
@@ -1080,7 +1083,8 @@ class Mqtt {
 
 function subscriptionTopics(): string[] {
   const topics = new Set<string>();
-  if (CONFIG.presence_topic) topics.add(CONFIG.presence_topic);
+  if (PRESENCE_ENABLED && CONFIG.presence_topic)
+    topics.add(CONFIG.presence_topic);
   for (const d of devices.values()) {
     if (d.state_topic) topics.add(d.state_topic);
     if (d.type === "lifx" && d.command_topic) topics.add(d.command_topic);
@@ -1088,7 +1092,11 @@ function subscriptionTopics(): string[] {
   for (const s of sensors.values())
     if (s.state_topic) topics.add(s.state_topic);
   for (const r of CONFIG.rules || [])
-    if (r.trigger_topic) topics.add(r.trigger_topic);
+    if (
+      r.trigger_topic &&
+      (PRESENCE_ENABLED || r.trigger_topic !== CONFIG.presence_topic)
+    )
+      topics.add(r.trigger_topic);
   return [...topics];
 }
 
@@ -1613,11 +1621,12 @@ function evaluate(): boolean {
     return setModeLocked("art", `idle > ${state.idle_seconds}s`);
   if (
     state.mode === "art" &&
+    PRESENCE_ENABLED &&
     !state.presence &&
     now - state.mode_since > state.idle_seconds
   )
     return setModeLocked("off", "no presence");
-  if (state.mode === "off" && state.presence)
+  if (PRESENCE_ENABLED && state.mode === "off" && state.presence)
     return setModeLocked("art", "presence");
   return false;
 }
@@ -1644,6 +1653,8 @@ function applyPresence(present: boolean, source: string): void {
 function onMqttMessage(topic: string, payloadRaw: string): void {
   const p = payloadRaw.trim();
   for (const r of CONFIG.rules || []) {
+    if (!PRESENCE_ENABLED && r.trigger_topic === CONFIG.presence_topic)
+      continue;
     if (r.trigger_topic === topic && p === String(r.trigger_payload).trim()) {
       if (publish(r.publish_topic, String(r.payload))) {
         logEvent(
@@ -1658,7 +1669,7 @@ function onMqttMessage(topic: string, payloadRaw: string): void {
       }
     }
   }
-  if (topic === CONFIG.presence_topic) {
+  if (PRESENCE_ENABLED && topic === CONFIG.presence_topic) {
     applyPresence(
       ["PRESENT", "ON", "TRUE", "1", "OCCUPIED", "HOME"].includes(
         p.toUpperCase(),
@@ -1699,93 +1710,11 @@ function onMqttMessage(topic: string, payloadRaw: string): void {
 }
 
 // ---------------------------------------------------------------- weather/news
-const WEATHER_LABELS: Record<number, string> = {
-  0: "clear",
-  1: "mostly clear",
-  2: "partly cloudy",
-  3: "overcast",
-  45: "fog",
-  48: "fog",
-  51: "light drizzle",
-  53: "drizzle",
-  55: "drizzle",
-  56: "freezing drizzle",
-  57: "freezing drizzle",
-  61: "light rain",
-  63: "rain",
-  65: "heavy rain",
-  66: "freezing rain",
-  67: "freezing rain",
-  71: "light snow",
-  73: "snow",
-  75: "heavy snow",
-  77: "snow grains",
-  80: "showers",
-  81: "showers",
-  82: "heavy showers",
-  85: "snow showers",
-  86: "snow showers",
-  95: "thunderstorm",
-  96: "thunderstorm",
-  99: "thunderstorm",
-};
-let weatherRequest = 0;
-async function fetchWeather(): Promise<void> {
-  const w = settings.weather_location;
-  if (!w) return;
-  const request = ++weatherRequest;
-  const params = new URLSearchParams({
-    latitude: String(w.latitude),
-    longitude: String(w.longitude),
-    timezone: w.timezone || CONFIG.weather?.timezone || "UTC",
-    current: "temperature_2m,weather_code",
-    daily:
-      "temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max",
-    forecast_days: "5",
-  });
-  try {
-    const response = await fetch(
-      `https://api.open-meteo.com/v1/forecast?${params}`,
-      {
-        signal: AbortSignal.timeout(8000),
-      },
-    );
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const data = await response.json();
-    const cur = data.current || {},
-      daily = data.daily || {};
-    if (!Number.isFinite(cur.temperature_2m))
-      throw new Error("No current temperature");
-    if (request !== weatherRequest) return;
-    const forecast = (Array.isArray(daily.time) ? daily.time : [])
-      .slice(0, 5)
-      .map((date, i) => ({
-        date,
-        label: WEATHER_LABELS[daily.weather_code?.[i]] || "",
-        max_c: daily.temperature_2m_max?.[i] ?? null,
-        min_c: daily.temperature_2m_min?.[i] ?? null,
-        rain_pct: daily.precipitation_probability_max?.[i] ?? null,
-      }))
-      .filter(
-        ({ date }) =>
-          /^\d{4}-\d{2}-\d{2}$/.test(date) &&
-          Number.isFinite(Date.parse(`${date}T00:00:00Z`)),
-      );
-    weather.data = {
-      temp_c: cur.temperature_2m,
-      code: cur.weather_code,
-      label: WEATHER_LABELS[cur.weather_code] || "",
-      max_c: daily.temperature_2m_max?.[0] ?? null,
-      min_c: daily.temperature_2m_min?.[0] ?? null,
-      place: w.label || "",
-      forecast,
-      updated_at: Date.now(),
-    };
-    weather.fetched = Date.now() / 1000;
-  } catch (e) {
-    logEvent(`weather fetch failed: ${e}`);
-  }
-}
+const fetchWeather = createWeatherFetcher(
+  weather,
+  () => settings.weather_location,
+  logEvent,
+);
 setInterval(() => {
   void fetchWeather();
 }, 900_000);
@@ -2597,11 +2526,12 @@ async function handlePost(path: string, req: Request): Promise<Response> {
   if (path === "/api/touch") {
     state.last_touch = Math.floor(Date.now() / 1000);
     state.manual_off = false;
-    if (!state.presence) {
+    if (PRESENCE_ENABLED && !state.presence) {
       state.presence = true;
       state.presence_since = state.last_touch;
     }
     if (data.intent === "overlay") {
+      if (state.mode === "off") setModeLocked("art", "touch wake");
       // First tap on art: activity only (UI shows its overlay; mode stays art).
       logEvent("touch (overlay)");
       publishAllState("touch-overlay");
@@ -2611,6 +2541,11 @@ async function handlePost(path: string, req: Request): Promise<Response> {
       publishAllState("touch");
     }
   } else if (path === "/api/presence") {
+    if (!PRESENCE_ENABLED)
+      return jsonRes({
+        ok: false,
+        error: "Presence is disabled on this portal",
+      });
     applyPresence(Boolean(data.present), "simulator");
   } else if (path === "/api/light") {
     const dev = devices.get(String(data.id || ""));
@@ -3019,6 +2954,7 @@ async function handlePost(path: string, req: Request): Promise<Response> {
       for (const f of [
         "server.ts",
         "wfrac.ts",
+        "weather.ts",
         "index.html",
         "app.ts",
         "imports.d.ts",

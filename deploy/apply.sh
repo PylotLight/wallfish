@@ -16,6 +16,7 @@ PORTAL_JSON=portal/portal.json
 kubectl create configmap kiosk-sim-app -n "$NS" \
   --from-file=server.ts=portal/server.ts \
   --from-file=wfrac.ts=portal/wfrac.ts \
+  --from-file=weather.ts=portal/weather.ts \
   --from-file=index.html=portal/index.html \
   --from-file=app.ts=portal/app.ts \
   --from-file=style.css=portal/style.css \

@@ -18,6 +18,17 @@ spec:
       storage: 1Gi
 ---
 apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: wall-portal-state
+  namespace: kiosk-test
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
 kind: ConfigMap
 metadata:
   name: mosquitto-config
@@ -89,6 +100,8 @@ metadata:
   namespace: kiosk-test
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels: {app: kiosk-sim}
   template:
@@ -138,7 +151,8 @@ spec:
         - name: art
           emptyDir: {}
         - name: state
-          emptyDir: {}
+          persistentVolumeClaim:
+            claimName: wall-portal-state
 ---
 apiVersion: v1
 kind: Service

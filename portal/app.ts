@@ -2948,8 +2948,7 @@ async function init() {
   $("#artA").src = "/art/gen/1.svg";
   $("#artA").classList.add("show");
   void initArt(); // Online art discovery should not delay the first state poll.
-  // Idle/art-interval come from persisted server settings (poll syncs selects).
-  await setPresence(true);
+  // Presence is controlled by sensors only when explicitly enabled.
   tick();
   setInterval(tick, 1000);
   setInterval(poll, 1500);

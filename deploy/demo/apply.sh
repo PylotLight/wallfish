@@ -12,6 +12,7 @@ kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply --server
 kubectl create configmap wall-portal-demo-app -n "$NS" \
   --from-file=server.ts=portal/server.ts \
   --from-file=wfrac.ts=portal/wfrac.ts \
+  --from-file=weather.ts=portal/weather.ts \
   --from-file=index.html=portal/index.html \
   --from-file=app.ts=portal/app.ts \
   --from-file=style.css=portal/style.css \
