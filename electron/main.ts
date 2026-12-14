@@ -26,9 +26,17 @@ import {
   screen,
   session,
 } from "electron";
-import { exec, spawn, type ChildProcess } from "node:child_process";
+import { exec, execFile, spawn, type ChildProcess } from "node:child_process";
+import { promisify } from "node:util";
+import { createHash } from "node:crypto";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import * as fs from "node:fs";
 import * as path from "node:path";
+
+const execFileAsync = promisify(execFile);
+const DEFAULT_UPDATE_URL =
+  "https://github.com/PylotLight/wallfish/releases/latest/download/manifest.json";
 
 interface ShellConfig {
   portalUrl: string;
@@ -40,6 +48,9 @@ interface ShellConfig {
   embeddedServer: boolean;
   serverScript: string;
   serverBin: string;
+  updateUrl: string;
+  updateCheckEnabled: boolean;
+  autoApplyUpdate: boolean;
 }
 function loadConfig(): ShellConfig {
   const cfgPath = path.join(__dirname, "config.json");
@@ -62,6 +73,13 @@ function loadConfig(): ShellConfig {
       process.env.WALL_SERVER_TS ||
       path.join(__dirname, "..", "portal", "server.ts"),
     serverBin: process.env.WALL_SERVER_BIN || "",
+    updateUrl:
+      process.env.WALL_UPDATE_URL || cfg.updateUrl || DEFAULT_UPDATE_URL,
+    updateCheckEnabled:
+      process.env.WALL_NO_UPDATE !== "1" && cfg.updateCheck !== false,
+    autoApplyUpdate:
+      process.env.WALL_AUTO_APPLY_UPDATE === "1" ||
+      cfg.autoApplyShellUpdate === true,
   };
 }
 
@@ -464,10 +482,7 @@ function createWindow(): BrowserWindow {
   return win;
 }
 
-const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) {
-  app.quit();
-} else {
+function registerReady(): void {
   app.on("ready", async () => {
     appMenuOff();
     // Voice app: allow microphone (push-to-talk) + notifications, deny the rest.
@@ -489,7 +504,9 @@ if (!gotLock) {
       console.log(`[embedded] portal reachable: ${up}`);
     }
     createWindow();
+    win?.webContents.on("did-finish-load", notifyShellUpdate);
     startModePoll();
+    scheduleShellUpdateChecks();
 
     if (CFG.kiosk && !SHOT_PREFIX) {
       try {
@@ -557,6 +574,220 @@ if (!gotLock) {
   });
   app.on("window-all-closed", () => app.quit());
 }
+
+if (app.requestSingleInstanceLock()) registerReady();
+else app.quit();
+
+// ---------------------------------------------------------- shell self-update
+// Versioned tarball + symlink-swap, same pattern as the portal binary:
+// download the per-arch tarball from the release manifest, verify SHA256,
+// stage releases/v<new>, flip releases/current atomically, relaunch via the
+// stable <root>/wallfish launcher script. Only active in the packaged
+// layout (<root>/releases/v<ver>/wallfish-electron); dev checkouts never
+// self-update. Old releases are kept for manual rollback.
+interface ShellUpdateInfo {
+  version: string;
+}
+let shellUpdateChecking = false;
+let stagedShellUpdate: ShellUpdateInfo | null = null;
+
+function shellRoot(): string | null {
+  if (process.env.WALLFISH_LAUNCHED !== "1") return null;
+  const dir = path.dirname(process.execPath); // <root>/releases/v<ver>
+  const parent = path.dirname(dir); // <root>/releases
+  if (
+    path.basename(parent) === "releases" &&
+    /^v\d+\.\d+\.\d+$/.test(path.basename(dir)) &&
+    fs.existsSync(path.join(parent, "..", "wallfish"))
+  )
+    return path.dirname(parent);
+  return null;
+}
+function cmpVer(a: string, b: string): number {
+  const pa = a.split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = b.split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+async function shellCheckForUpdate(): Promise<void> {
+  if (
+    shellUpdateChecking ||
+    stagedShellUpdate ||
+    !CFG.updateCheckEnabled ||
+    SHOT_PREFIX
+  )
+    return;
+  const root = shellRoot();
+  const arch = process.arch;
+  if (!root || (arch !== "x64" && arch !== "arm64")) {
+    console.log(
+      "[shell-update] disabled (not a packaged versioned install; see INSTALL.md)",
+    );
+    return;
+  }
+  shellUpdateChecking = true;
+  let staging: string | undefined;
+  try {
+    const feed = new URL(CFG.updateUrl);
+    const isTrustedTransport = (url: URL) =>
+      url.protocol === "https:" ||
+      (url.protocol === "http:" && url.hostname === "127.0.0.1");
+    if (!isTrustedTransport(feed))
+      throw new Error("The shell update feed must use HTTPS");
+    const res = await fetch(feed, {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok || !isTrustedTransport(new URL(res.url)))
+      throw new Error(`manifest HTTP ${res.status} or insecure redirect`);
+    const man: any = await res.json();
+    const shell = man?.shell;
+    const entry = shell?.binaries?.[arch];
+    const latest = String(shell?.version || "");
+    const current = app.getVersion();
+    if (!entry) {
+      console.log("[shell-update] manifest has no shell section");
+      return;
+    }
+    if (
+      !/^\d+\.\d+\.\d+$/.test(latest) ||
+      !/^[a-f0-9]{64}$/i.test(entry.sha256)
+    )
+      throw new Error("Invalid shell version or missing SHA-256");
+    if (cmpVer(latest, current) <= 0) {
+      console.log(`[shell-update] up to date (v${current})`);
+      return;
+    }
+    console.log(
+      `[shell-update] v${latest} available (current v${current}); downloading…`,
+    );
+    const top = `wallfish-shell-v${latest}-linux-${arch}`;
+    const url = new URL(entry.tarball_url, feed);
+    if (!isTrustedTransport(url))
+      throw new Error("The shell download must use HTTPS");
+    const releasesDir = path.join(root, "releases");
+    staging = fs.mkdtempSync(path.join(releasesDir, ".staging-"));
+    const file = path.join(staging, "release.tar.gz");
+    const resp = await fetch(url, { signal: AbortSignal.timeout(180000) });
+    if (!resp.ok || !resp.body || !isTrustedTransport(new URL(resp.url)))
+      throw new Error(`tarball HTTP ${resp.status} or insecure redirect`);
+    const hash = createHash("sha256");
+    let bytes = 0;
+    await pipeline(
+      Readable.from(resp.body as AsyncIterable<Uint8Array>),
+      new Transform({
+        transform(chunk: Buffer, _encoding, done) {
+          bytes += chunk.length;
+          if (bytes > 512 * 1024 * 1024)
+            return done(new Error("Shell package exceeds 512 MiB"));
+          hash.update(chunk);
+          done(null, chunk);
+        },
+      }),
+      fs.createWriteStream(file),
+    );
+    if (hash.digest("hex") !== entry.sha256.toLowerCase())
+      throw new Error("Shell package SHA-256 mismatch");
+    await execFileAsync("tar", [
+      "-xzf",
+      file,
+      "--no-same-owner",
+      "--no-same-permissions",
+      "-C",
+      staging,
+      "--",
+      top,
+    ]);
+    const extracted = path.join(staging, top);
+    fs.accessSync(path.join(extracted, "wallfish-electron"), fs.constants.X_OK);
+    const pkg = JSON.parse(
+      fs.readFileSync(
+        path.join(extracted, "resources/app/package.json"),
+        "utf8",
+      ),
+    );
+    if (
+      pkg.version !== latest ||
+      pkg.main !== "main.js" ||
+      !fs.existsSync(path.join(extracted, "resources/app/main.js"))
+    )
+      throw new Error("Shell package version or entry point does not match");
+    const dest = path.join(releasesDir, `v${latest}`);
+    const marker = ".wallfish-release-sha256";
+    if (fs.existsSync(dest)) {
+      if (
+        fs.readFileSync(path.join(dest, marker), "utf8") !==
+        entry.sha256.toLowerCase()
+      )
+        throw new Error(`v${latest} already exists with a different package`);
+    } else {
+      fs.writeFileSync(
+        path.join(extracted, marker),
+        entry.sha256.toLowerCase(),
+      );
+      fs.renameSync(extracted, dest);
+    }
+    stagedShellUpdate = { version: latest };
+    console.log(`[shell-update] staged v${latest} at ${dest}`);
+    if (CFG.autoApplyUpdate) {
+      applyStagedShellUpdate();
+      return;
+    }
+    notifyShellUpdate();
+  } catch (e: any) {
+    console.log(`[shell-update] check failed: ${e.message}`);
+  } finally {
+    shellUpdateChecking = false;
+    if (staging) fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
+function notifyShellUpdate(): void {
+  if (stagedShellUpdate && win && !win.isDestroyed())
+    win.webContents.send("wall-shell-update", {
+      version: stagedShellUpdate.version,
+      current: app.getVersion(),
+    });
+}
+function applyStagedShellUpdate(): void {
+  const root = shellRoot();
+  if (!root || !stagedShellUpdate) return;
+  const releasesDir = path.join(root, "releases");
+  const tmpLink = path.join(releasesDir, `.current.tmp-${process.pid}`);
+  try {
+    fs.rmSync(tmpLink, { force: true });
+  } catch {}
+  fs.symlinkSync(`v${stagedShellUpdate.version}`, tmpLink);
+  fs.renameSync(tmpLink, path.join(releasesDir, "current"));
+  console.log(
+    `[shell-update] current -> v${stagedShellUpdate.version}; restarting`,
+  );
+  stagedShellUpdate = null;
+  // The launcher waits for this process to fully exit, then opens current.
+  // This also guarantees the previous instance has released Electron's lock.
+  app.exit(75);
+}
+function scheduleShellUpdateChecks(): void {
+  if (!CFG.updateCheckEnabled || SHOT_PREFIX) return;
+  const delay = Number(process.env.WALL_UPDATE_DELAY_MS || 20000);
+  setTimeout(() => void shellCheckForUpdate(), delay);
+  setInterval(() => void shellCheckForUpdate(), 6 * 3600_000);
+}
+ipcMain.on("wall-shell-update-apply", (e) => {
+  if (
+    e.sender !== win?.webContents ||
+    !e.senderFrame ||
+    e.senderFrame !== win.webContents.mainFrame ||
+    new URL(e.senderFrame.url).origin !== portalOrigin()
+  )
+    return;
+  try {
+    applyStagedShellUpdate();
+  } catch (error) {
+    console.error("[shell-update] apply failed:", error);
+  }
+});
 
 function appMenuOff(): void {
   try {

@@ -1,8 +1,48 @@
 # Installing WallFish on a new device
 
 Two supported shapes: **thin client** (Electron shell on the device, portal
-server centrally on the cluster) and **standalone** (Electron + embedded
-portal server on the same device). Pick after the first smoke test.
+server centrally on the cluster) and **standalone** (portal server on the
+same device).
+
+## Linux panel app (recommended for a wall device)
+
+Choose `wallfish-shell-…-linux-x64.tar.gz` for an Intel/AMD PC (including a
+Surface Book), or `wallfish-shell-…-linux-arm64.tar.gz` for a 64-bit ARM SBC,
+from [GitHub Releases](https://github.com/PylotLight/wallfish/releases).
+Download its matching `.sha256` file alongside it. For example:
+
+```bash
+sha256sum -c wallfish-shell-v0.2.8-linux-x64.tar.gz.sha256
+tar -xzf wallfish-shell-v0.2.8-linux-x64.tar.gz
+bash wallfish-shell-v0.2.8-linux-x64/install.sh http://192.168.1.10:8099
+"$HOME/.local/share/wallfish/wallfish"
+```
+
+Install as your graphical login user. Electron is bundled; the device
+needs its normal desktop runtime libraries (GTK, NSS, ALSA and graphics
+libraries), but no Bun, Node, portal server, or broker configuration. The
+installer writes an XDG autostart entry for desktops that honour it. For
+bare Hyprland, add `exec-once = ~/.local/share/wallfish/wallfish` if your
+session does not already launch XDG autostart entries. For Cage, make
+`cage -- "$HOME/.local/share/wallfish/wallfish"` the session command.
+
+Choose the OS by hardware support: Fedora with a working touchscreen
+kernel is a good x64 test rig; keep Omarchy if its existing Hyprland
+session already works for you. For a dedicated ARM panel, start with a
+board-supported 64-bit Armbian/Debian image and Cage once touch, graphics
+and monitor wake work on that board. The tarball layout is the same.
+
+The app checks GitHub Releases automatically and offers **Restart panel
+app** once an update has been verified and staged. You can also restart
+from **Settings → System → Updates** after dismissing the prompt. A shell
+feed mirror can be set locally with `WALL_UPDATE_URL`; the web Settings
+field changes the portal feed only. Your portal URL stays
+in `~/.config/wallfish/portal-url`; optional local display command exports
+(`WALL_BLANK_CMD`, `WALL_UNBLANK_CMD`, `WALL_DIM_CMD`) go in
+`~/.config/wallfish/display.env`. For a manual rollback, quit the app and
+run `ln -sfnT v<old-version> ~/.local/share/wallfish/releases/current` with
+an installed version, then relaunch. Set `WALL_NO_UPDATE=1` for that launch
+if you want to stay on the older version for testing.
 
 ## Option 0 — Linux appliance package (server binary + systemd)
 
@@ -72,9 +112,8 @@ folder (`portal/`) next to `electron/`; no Python anywhere.
 
 ## Updating
 
-- **In-app:** Settings → Updates → set the manifest URL (a release publish
-  provides one: `https://github.com/PylotLight/wallfish/releases/latest/download/manifest.json`,
-  or serve `dist/manifest.json` + tarball from any static host), *Check now*,
+- **Portal in-app:** Settings → System → Updates defaults to GitHub
+  Releases. Use **Use GitHub releases** to reset a custom URL. Select *Check now*,
   then *Update now* from the popup banner or the Settings button. The apply
   step verifies SHA256, then:
   - **standalone binary:** downloads the matching `linux-<arch>` tarball,
@@ -86,9 +125,6 @@ folder (`portal/`) next to `electron/`; no Python anywhere.
     ConfigMap is read-only (`git pull && ./deploy/apply.sh`).
 - **Legacy flat binary installs** (before the `releases/` layout) need one
   `sudo ./install.sh` from the new tarball; self-update works after that.
-- **Full bundle (including Electron shell):** copy a new tarball over,
-  restart the shell/service. Electron shell updates cannot hot-swap
-  themselves — hence the restart.
 - **Cluster test stack:** `./deploy/apply.sh` from the repo root, or
   `kubectl rollout restart deploy/kiosk-sim -n kiosk-test` after a
   ConfigMap update.

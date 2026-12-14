@@ -262,9 +262,15 @@
               <span class="set-label">Updates</span>
               <input class="txt-input" id="setUpdateUrl" data-kbd placeholder="Update manifest URL (…/manifest.json)">
               <div class="set-inputs">
+                <button type="button" id="setUpdatePreset">Use GitHub releases</button>
                 <button type="button" id="setUpdateCheck">Check now</button>
                 <button type="button" id="setUpdateApply" hidden>Update now</button>
                 <span id="setUpdateStatus" class="muted">—</span>
+              </div>
+              <p class="set-note">Prefilled with the GitHub release manifest — leave it as-is unless you mirror releases yourself. No typing needed.</p>
+              <div class="set-inputs" id="setShellUpdate" hidden>
+                <span class="muted" id="setShellUpdateStatus"></span>
+                <button type="button" id="setShellUpdateApply">Restart panel app</button>
               </div>
             </div>
             <div class="set-block">
@@ -430,6 +436,11 @@
         <span id="updateText">Update available</span>
         <button type="button" id="updateNowBtn">Update now</button>
         <button type="button" id="updateLaterBtn">Later</button>
+      </div>
+      <div id="shellUpdateBanner" class="glass" hidden>
+        <span id="shellUpdateText">Panel app update ready</span>
+        <button type="button" id="shellUpdateNowBtn">Restart panel app</button>
+        <button type="button" id="shellUpdateLaterBtn">Later</button>
       </div>
       <div id="cmdToast" class="glass" hidden></div>
     </div>

@@ -996,10 +996,44 @@ const saveMqtt = () =>
   });
 $("#setMqttHost")?.addEventListener("change", saveMqtt);
 $("#setMqttPort")?.addEventListener("change", saveMqtt);
+const DEFAULT_MANIFEST_URL =
+  "https://github.com/PylotLight/wallfish/releases/latest/download/manifest.json";
+$("#setUpdatePreset")?.addEventListener("click", async () => {
+  const el = $("#setUpdateUrl");
+  if (el) el.value = DEFAULT_MANIFEST_URL;
+  await postSettings({ update: { manifest_url: DEFAULT_MANIFEST_URL } });
+  $("#setUpdateStatus").textContent = "GitHub releases preset saved";
+  poll();
+});
 $("#setUpdateCheck").addEventListener("click", async () => {
   $("#setUpdateStatus").textContent = "Checking…";
   await post("/api/update/check", {});
   poll();
+});
+// Shell (Electron panel app) self-update: main process stages the new
+// release in the background and notifies us here; applying flips the
+// versioned symlink and relaunches the shell.
+try {
+  (window as any).kioskAPI?.onShellUpdate?.((info: any) => {
+    const b = $("#shellUpdateBanner");
+    const t = $("#shellUpdateText");
+    const text = `Panel app v${info.current} → v${info.version} ready`;
+    if (t) t.textContent = text;
+    if (b) b.hidden = false;
+    $("#setShellUpdateStatus").textContent = text;
+    $("#setShellUpdate").hidden = false;
+  });
+} catch {}
+function restartPanelApp() {
+  try {
+    (window as any).kioskAPI?.applyShellUpdate();
+  } catch {}
+}
+$("#shellUpdateNowBtn")?.addEventListener("click", restartPanelApp);
+$("#setShellUpdateApply")?.addEventListener("click", restartPanelApp);
+$("#shellUpdateLaterBtn")?.addEventListener("click", () => {
+  const b = $("#shellUpdateBanner");
+  if (b) b.hidden = true;
 });
 $("#setArtInterval").addEventListener("change", async (e) => {
   await post("/api/art-interval", { seconds: parseInt(e.target.value, 10) });
@@ -1412,7 +1446,8 @@ function applyServerSettings(s) {
     setVal("#setTvPort", st.tv.port);
     setVal("#setTvDim", st.tv.dim_pct);
   }
-  if (st.update) setVal("#setUpdateUrl", st.update.manifest_url);
+  if (st.update)
+    setVal("#setUpdateUrl", st.update.manifest_url || DEFAULT_MANIFEST_URL);
   setVal("#setMqttHost", st.mqtt_host);
   setVal("#setMqttPort", st.mqtt_port);
   const mqSt = $("#setMqttStatus");

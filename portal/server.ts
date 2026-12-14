@@ -348,6 +348,13 @@ try {
 } catch {
   /* defaults below */
 }
+// Default update source: the GitHub release manifest. The Settings field is
+// prefilled with this; leaving it blank also falls back to it (manifestUrl()).
+const DEFAULT_MANIFEST_URL =
+  "https://github.com/PylotLight/wallfish/releases/latest/download/manifest.json";
+function manifestUrl(): string {
+  return settings.update.manifest_url.trim() || DEFAULT_MANIFEST_URL;
+}
 const settings: Settings = {
   idle_seconds: 60,
   art_interval_seconds: Number((CONFIG.art || {}).interval_seconds || 15),
@@ -394,7 +401,7 @@ const settings: Settings = {
     discord_channel_id: "",
   },
   tv: { enabled: false, ip: "", mac: "", port: 8001, dim_pct: 35 },
-  update: { manifest_url: "" },
+  update: { manifest_url: DEFAULT_MANIFEST_URL },
   art_online: {
     enabled: true,
     providers: ["picsum", "wikimedia", "wallhaven"],
@@ -737,10 +744,7 @@ async function applyBinaryUpdate(man: any): Promise<Response> {
       error: `${CURRENT_LINK} is not a symlink — reinstall with install.sh`,
     });
 
-  const tarballUrl = new URL(
-    String(bin.tarball_url),
-    settings.update.manifest_url || undefined,
-  ).toString();
+  const tarballUrl = new URL(String(bin.tarball_url), manifestUrl()).toString();
   const buf = Buffer.from(await (await fetch(tarballUrl)).arrayBuffer());
   if (bin.sha256) {
     const digest = createHash("sha256").update(buf).digest("hex");
@@ -809,12 +813,8 @@ function compareVersions(a: string, b: string): number {
   return 0;
 }
 async function checkForUpdate(): Promise<any> {
-  const url = settings.update.manifest_url;
-  updateState.configured = Boolean(url);
-  if (!url) {
-    updateState.available = false;
-    return updateState;
-  }
+  const url = manifestUrl();
+  updateState.configured = true;
   try {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`manifest HTTP ${res.status}`);
@@ -2883,7 +2883,7 @@ async function handlePost(path: string, req: Request): Promise<Response> {
     try {
       const tarballUrl = new URL(
         String(man.tarball_url),
-        settings.update.manifest_url || undefined,
+        manifestUrl(),
       ).toString();
       const buf = Buffer.from(await (await fetch(tarballUrl)).arrayBuffer());
       if (man.sha256) {

@@ -12,4 +12,14 @@ contextBridge.exposeInMainWorld("kioskAPI", {
   openWindow(url?: unknown): void {
     ipcRenderer.send("open-external-window", String(url || ""));
   },
+  // Shell self-update: main sends {version, current} once staged; the page
+  // shows a banner whose button calls applyShellUpdate().
+  onShellUpdate(
+    cb: (info: { version: string; current: string }) => void,
+  ): void {
+    ipcRenderer.on("wall-shell-update", (_e, info) => cb(info));
+  },
+  applyShellUpdate(): void {
+    ipcRenderer.send("wall-shell-update-apply");
+  },
 });

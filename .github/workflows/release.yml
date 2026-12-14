@@ -4,9 +4,12 @@ name: Release
 #   - wall-portal-vX.Y.Z.tar.gz        source bundle (in-app updater payload)
 #   - wall-portal-vX.Y.Z-linux-x64.tar.gz / -linux-arm64.tar.gz
 #                                      appliance packages (binary + systemd)
+#   - wallfish-shell-vX.Y.Z-linux-x64.tar.gz / -linux-arm64.tar.gz
+#                                      Electron panel-shell packages
 #   - manifest.json                    what Settings → Updates polls; includes
 #                                      per-arch binary URLs so compiled
-#                                      installs can stage their own update
+#                                      installs can stage their own update, plus
+#                                      a `shell` section for the panel app
 # Manual dispatch builds the same artifacts without publishing a release.
 
 on:
@@ -29,6 +32,11 @@ jobs:
           PKG=$(python3 -c "import json; print(json.load(open('portal/package.json'))['version'])")
           if [ "$TAG" != "$PKG" ]; then
             echo "tag v$TAG != portal/package.json version $PKG" >&2
+            exit 1
+          fi
+          SHELL_VERSION=$(python3 -c "import json; print(json.load(open('electron/package.json'))['version'])")
+          if [ "$TAG" != "$SHELL_VERSION" ]; then
+            echo "tag v$TAG != electron/package.json version $SHELL_VERSION" >&2
             exit 1
           fi
           echo "version ok: $PKG"
@@ -58,6 +66,31 @@ jobs:
             dist/*.sha256
           if-no-files-found: error
 
+  shell-binary:
+    needs: verify-version
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: canary
+      - name: Package shell linux-${{ matrix.arch }}
+        run: ARCH=${{ matrix.arch }} ./scripts/package-electron.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shell-${{ matrix.arch }}
+          path: |
+            dist/wallfish-shell-*.tar.gz
+            dist/wallfish-shell-*.sha256
+          if-no-files-found: error
+
   source-bundle:
     needs: verify-version
     runs-on: ubuntu-24.04
@@ -76,7 +109,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [linux-binary, source-bundle]
+    needs: [linux-binary, shell-binary, source-bundle]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-24.04
     permissions:
@@ -95,6 +128,11 @@ jobs:
           ARM64="wall-portal-v${VERSION}-linux-arm64.tar.gz"
           X64_SHA=$(sha256sum "dist/$X64" | cut -d' ' -f1)
           ARM64_SHA=$(sha256sum "dist/$ARM64" | cut -d' ' -f1)
+          SX64="wallfish-shell-v${VERSION}-linux-x64.tar.gz"
+          SARM64="wallfish-shell-v${VERSION}-linux-arm64.tar.gz"
+          SX64_SHA=$(sha256sum "dist/$SX64" | cut -d' ' -f1)
+          SARM64_SHA=$(sha256sum "dist/$SARM64" | cut -d' ' -f1)
+          ASSET_BASE="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
           cat > dist/manifest.json <<EOF
           {
             "version": "${VERSION}",
@@ -104,6 +142,13 @@ jobs:
             "binaries": {
               "x64": { "tarball_url": "${X64}", "sha256": "${X64_SHA}" },
               "arm64": { "tarball_url": "${ARM64}", "sha256": "${ARM64_SHA}" }
+            },
+            "shell": {
+              "version": "${VERSION}",
+              "binaries": {
+                "x64": { "tarball_url": "${ASSET_BASE}/${SX64}", "sha256": "${SX64_SHA}" },
+                "arm64": { "tarball_url": "${ASSET_BASE}/${SARM64}", "sha256": "${SARM64_SHA}" }
+              }
             }
           }
           EOF
