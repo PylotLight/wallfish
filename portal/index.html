@@ -36,50 +36,56 @@
           <span class="w-temp" id="weatherTemp">--°</span>
           <span class="w-meta2"><span id="weatherLabel">—</span> <span id="weatherHiLo"></span></span>
           <span class="w-place" id="weatherPlace"></span>
-          <span class="chip" id="artPresence">no presence</span>
           <span class="chip demo-chip" hidden>DEMO · virtual lights</span>
         </div>
         <div id="artFav" class="glass chip-art" hidden aria-label="Favourited artwork"></div>
         <div id="artFavToast" class="glass" hidden></div>
         <div id="artOverlay" class="glass" hidden>
           <div class="quick-lights" id="quickLights"></div>
+          <div class="quick-lights" id="quickAc"></div>
           <nav class="dock inline">
             <button type="button" id="artFavBtn" class="art-fav-btn" aria-label="Favourite this artwork"></button>
-            <button type="button" data-nav="controls">Controls</button>
-            <button type="button" data-nav="apps">Apps</button>
-            <button type="button" data-nav="status">Status</button>
-            <button type="button" data-nav="settings">Settings</button>
+            <button type="button" data-panel-tab="controls">Controls</button>
+            <button type="button" data-panel-tab="apps">Apps</button>
+            <button type="button" data-panel-tab="status">Status</button>
+            <button type="button" data-panel-tab="settings">Settings</button>
           </nav>
         </div>
+        <!-- Corner device glance: lights on + aircon temps at rest (tap = panel) -->
+        <div id="cornerInfo" hidden></div>
         <div class="news-tiny" id="newsBox" hidden>
           <span class="news-feed" id="newsFeed">NEWS</span>
           <span class="news-title" id="newsTitle">—</span>
         </div>
-        <!-- Swipe-up control sheet (over the art; does not change server mode) -->
-        <div id="controlSheet" class="glass sheet" hidden>
-          <div class="sheet-head"><span>Controls</span>
-            <span><button type="button" id="sheetAllOff">All off</button> <button type="button" id="sheetClose">Close</button></span>
-          </div>
-          <div id="sheetTiles" class="sheet-tiles"></div>
-          <div class="sheet-foot">
-            <button type="button" data-nav="controls">Full controls</button>
-            <button type="button" data-nav="settings">Settings</button>
-          </div>
-        </div>
       </div>
 
-      <!-- DASHBOARD PAGES -->
-      <div id="dashMode" class="mode" hidden>
+      <!-- MAIN PANEL: slide-in glass takeover over the art (swipe up / edge
+           swipe / second tap). Tabs: Controls | Apps | Status | Settings;
+           app pages open inside the panel. Server mode stays authoritative
+           for blanking; the panel itself is local UI. -->
+      <div id="dashMode" class="mode panel-overlay" hidden>
+        <div class="panel-head">
+          <button type="button" id="panelBack" hidden>‹ Apps</button>
+          <nav class="tabbar panel-tabs" id="panelTabs">
+            <button type="button" data-panel-tab="controls" class="active">Controls</button>
+            <button type="button" data-panel-tab="apps">Apps</button>
+            <button type="button" data-panel-tab="status">Status</button>
+            <button type="button" data-panel-tab="settings">Settings</button>
+          </nav>
+          <button type="button" id="panelClose">Close ✕</button>
+        </div>
         <section id="page-controls" class="page scroll">
           <div class="dash-top">
             <span id="dashClock">--:--</span>
             <span class="chip glass-chip" id="idleChip">idle --s</span>
             <span class="chip demo-chip" hidden>DEMO · virtual lights</span>
+            <span class="dash-top-spacer"></span>
+            <button type="button" id="panelAllOff">All lights off</button>
           </div>
           <div class="tiles" id="tiles"></div>
         </section>
 
-        <section id="page-status" class="page" hidden>
+        <section id="page-status" class="page scroll" hidden>
           <h2 class="page-title">Status</h2>
           <div class="status-grid">
             <div class="glass panel">
@@ -394,13 +400,6 @@
              AI sites refuse to be iframed, hence the popup window.</p>
         </section>
 
-        <nav class="dock glass">
-          <button type="button" data-nav="art">Art</button>
-          <button type="button" data-nav="controls">Controls</button>
-          <button type="button" data-nav="apps">Apps</button>
-          <button type="button" data-nav="status">Status</button>
-          <button type="button" data-nav="settings">Settings</button>
-        </nav>
       </div>
 
       <!-- OFF -->

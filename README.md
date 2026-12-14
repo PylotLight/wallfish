@@ -26,7 +26,7 @@
 ## ✨ At a glance
 
 - **Art first.** Resting state is artwork with a whisper of clock / weather / news — anything that looks like a computer screen has failed.
-- **One tap to controls.** First tap shows the glass overlay (quick lights + dock), second tap opens controls. Swipe up for the control sheet, swipe down for notifications, sideways to browse artwork.
+- **One tap to controls.** First tap shows the glass overlay (quick lights/aircon + panel buttons), second tap opens the main panel. Swipe up for the panel (Controls/Apps/Status/Settings tabs), swipe down for notifications, sideways to browse artwork, edge swipes for quick panels.
 - **Server owns the truth.** One small portal server owns mode (off / art / dashboard), presence and idle timing; panels are thin Electron shells. API is plain HTTP/JSON + MQTT.
 - **Real devices, plain protocols.** LIFX lights over the LAN protocol (power, brightness, colour temperature), anything else via MQTT topics declared in a JSON registry. No platform lock-in.
 - **Cheap to run.** Presence → art, walk away → asleep. The server is a ~55 MB Bun binary; presence-based blanking is the biggest power lever on a big panel.
@@ -45,7 +45,7 @@
 
 ## 🚀 Features
 
-- ✅ **Modes & gestures** — server-authoritative `off / art / dashboard`; tap → overlay → controls; swipe up = controls sheet, swipe down = notifications, sideways = prev/next artwork (neighbours preloaded)
+- ✅ **Modes & gestures** — server-authoritative `off / art / dashboard`; tap → overlay → main panel (tabbed Controls/Apps/Status/Settings over the art); swipe up = panel, swipe down = notifications, sideways = prev/next artwork, edge swipes = quick panels (neighbours preloaded)
 - ✅ **Favourites** — double-tap a piece (or the overlay ♥) to favourite it; persisted server-side, tiny ♥ chip while browsing, and a *Favourites only* art source in Settings
 - ✅ **Artwork** — your photos, generated pieces, Immich, and online sources (Wikimedia, Wallhaven, Openverse, Picsum, WallpaperAccess, Wallpapers.com; Unsplash/Pexels/Pixabay with your API key) — proxied + cached by the server, optional passe-partout mat
 - ✅ **Devices** — LIFX LAN protocol implemented in the portal (discovery, poll, power/brightness/temperature); generic MQTT switch/lock/climate tiles and scenes from `portal.json`

@@ -349,10 +349,10 @@ function createWindow(): BrowserWindow {
         const dashPath = `${SHOT_PREFIX}-dash.png`;
         fs.writeFileSync(dashPath, img2.toPNG());
         console.log(`[shot] wrote ${dashPath}`);
-        // Exercise dock navigation explicitly (status, settings, apps, notes).
+        // Exercise panel-tab navigation explicitly (status, settings, apps, notes).
         for (const page of ["status", "settings", "apps"]) {
           await (win as BrowserWindow).webContents.executeJavaScript(
-            `document.querySelector('#dashMode [data-nav="${page}"]')?.click()`,
+            `document.querySelector('#panelTabs [data-panel-tab="${page}"]')?.click()`,
           );
           await new Promise((r) => setTimeout(r, 1500));
           const imgP = await (win as BrowserWindow).webContents.capturePage();
@@ -379,7 +379,7 @@ function createWindow(): BrowserWindow {
             fs.writeFileSync(notesPath, imgN.toPNG());
             console.log(`[shot] wrote ${notesPath}`);
             await (win as BrowserWindow).webContents.executeJavaScript(
-              "document.querySelector('[data-nav=\"apps\"]')?.click()",
+              "document.querySelector('#panelTabs [data-panel-tab=\"apps\"]')?.click()",
             );
             await new Promise((r) => setTimeout(r, 900));
             await (win as BrowserWindow).webContents.executeJavaScript(
@@ -416,7 +416,7 @@ function createWindow(): BrowserWindow {
         // On-screen keyboard: touch-tap a field opens it, Minimise collapses
         // it to the header bar, and the header drags it around the stage.
         await (win as BrowserWindow).webContents.executeJavaScript(
-          "document.querySelector('[data-nav=\"apps\"]')?.click()",
+          "document.querySelector('#panelTabs [data-panel-tab=\"apps\"]')?.click()",
         );
         await new Promise((r) => setTimeout(r, 900));
         await (win as BrowserWindow).webContents.executeJavaScript(

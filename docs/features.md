@@ -6,11 +6,12 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
 ## Modes & navigation
 
 - ✅ Server-authoritative modes: off / art / dashboard (ADR 0003)
-- ✅ Art tap model: first tap shows overlay (quick lights + dock), second tap → controls; overlay auto-hides
-- ✅ **Gestures:** swipe up on art opens the glass control sheet (live tiles over the art, All Off — server mode unchanged); swipe down opens Notifications (events + status summary + update notice); swipe up in dashboard returns to art. Taps fire on pointerup so swipes aren't misread.
-- ✅ **Art browsing & favourites:** sideways swipe on art = next/previous piece (left/right, wraps, neighbours preloaded, no sheet in the way); **double-tap the artwork** (from rest, overlay hidden) ♥-favourites the current piece — server-persisted by art URL (`settings.art_favourites`), tiny ♥ chip bottom-right while a favourite is on screen + toast feedback, same toggle on the overlay ♥ button; Settings → Art source → **Favourites only** cycles just ♥ pieces. With the overlay already open a tap on art still goes straight to Controls (use the ♥ button there).
-- ✅ Touch → controls; idle → art; leave → off; night override
-- ✅ Glass dock navigation: Art / Controls / Status / Settings (hash routes)
+- ✅ Art tap model: first tap shows overlay (quick lights + aircon toggles + panel buttons), second tap → main panel; overlay auto-hides
+- ✅ **Main panel (no separate dashboard/settings mode):** one slide-in glass panel over the art with Controls / Apps / Status / Settings tabs; mini-apps open inside it with a ‹ Apps back button. The panel is local UI — server mode (off/art/dashboard) still owns blanking, and a server-side switch to dashboard reveals the panel once. Hashes remain as deep links only (`#/settings`, `#/app-maps`…)
+- ✅ **Gestures:** middle of the art screen — swipe up = main panel, swipe down = Notifications (readable dark-glass sheet over any art), sideways = browse art. **Edges:** bottom-edge ↑ Controls, top-edge ↓ Notifications, left-edge → Apps, right-edge ← Settings. Panel open: pull down anywhere closes it (unless a panel page is scrolled); notifications open: swipe up closes. Gesture tracking always clears on pointerup/cancel/lostpointercapture (the old lost-pointerup wedge that "broke swipes" until reload is fixed)
+- ✅ **Art browsing & favourites:** sideways swipe on art = next/previous piece (left/right, wraps, neighbours preloaded, no panel in the way); **double-tap the artwork** (from rest, overlay hidden) ♥-favourites the current piece — server-persisted by art URL (`settings.art_favourites`), tiny ♥ chip bottom-right while a favourite is on screen + toast feedback, same toggle on the overlay ♥ button; Settings → Art source → **Favourites only** cycles just ♥ pieces. With the overlay already open a tap on art still opens the panel (use the ♥ button there).
+- ✅ Touch → panel; idle → art; leave → off; night override
+- ✅ Corner glance at rest (bottom-left): lights-on count + per-aircon indoor temp/mode chips on dark glass; tap opens Controls. No presence labels on the panel
 - ✅ Panel-only mode in Electron or with `?kiosk=1` (harness chrome hidden)
 
 ## Art & overlays
@@ -19,7 +20,7 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
 - ✅ Online art sources (Settings → Online art): Picsum seeds, Wikimedia Commons,
   Wallhaven and Openverse searches — proxied + disk-cached server-side, interleaved
   by provider, configurable queries + Nature-pack preset, art-source filter incl. `online`
-- ✅ Glass clock + date overlay; presence chip
+- ✅ Glass clock + date overlay
 - ✅ Weather overlay: current temp/condition + daily H/L (Open-Meteo, cached)
 - ✅ News headline ticker (RSS, interleaved feeds, cached) — **off by default**, tiny muted text when enabled in Settings.
   Defaults are the **Tech pack (Hacker News + Wccftech)**; World pack (BBC + Guardian) is a one-tap preset in Settings → Feeds, feeds fully editable

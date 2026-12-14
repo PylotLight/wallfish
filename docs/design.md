@@ -28,20 +28,22 @@ the full set into `electron/shots/`.)
 
 | View | When | Contents |
 |---|---|---|
-| **Art** | Server mode `art`, or `#/art` route | Full-bleed artwork (crossfade, ~8s), glass clock/date (top-left), weather card (top-right), bottom glass bar: rotating news headline + dock (Controls/Status/Settings). Optional passe-partout mat. |
-| **Controls** | Server mode `dashboard`, route `#/controls` | Glass tiles generated from the device registry: tap toggles power; LIFX tiles add brightness slider + temperature chips; climate tile has −/+ stepper; scene tiles are momentary; camera tile placeholder. Idle chip counts down to art. |
-| **Status** | Dashboard route `#/status` | Portal health (mode/presence/MQTT/uptime), device states, sensor values, recent event log. |
-| **Settings** | Dashboard route `#/settings` | Idle timeout, artwork mat, night toggle, presence simulation (test). Applies immediately. |
+| **Art** | Server mode `art`/`dashboard` | Full-bleed artwork (crossfade, ~8s), glass clock/date (top-left), weather card (top-right), corner device glance (bottom-left: lights on + aircon temps), tiny news headline (bottom). Optional passe-partout mat. |
+| **Main panel** | Swipe up / edge swipe / second tap / overlay button | Slide-in glass takeover with Controls / Apps / Status / Settings tabs; mini-apps open inside it. Controls tab: registry tiles (power, LIFX brightness/Kelvin, WF-RAC mode/temp/fan, climate stepper, scenes, camera placeholder). Status: portal health, device states, sensors, events. Settings: tabbed config, applies immediately. Local UI — server mode still owns blanking. |
+| **Notifications** | Swipe down / top-edge swipe | Dark-glass sheet (strong blur/shadow for contrast over bright art): Alerts / Events / News / Status tabs. |
 | **Off** | Server mode `off` | Near-black, dim clock, "tap anywhere to wake". |
 
-Navigation rules: tapping the art surface goes to Controls (consumed tap,
-as in WallPanel-style kiosks); the dock switches pages; any touch resets
-the idle timer server-side; leaving the room (presence off) eventually
-returns the panel to off even if it was left on Controls→Art. On the art
-surface itself: sideways swipe browses pieces (left = next, right =
-previous), and a double-tap from rest ♥-favourites the current piece
-instead of opening Controls (overlay ♥ button when the overlay is already
-up; a ♥ chip lingers bottom-right on favourited pieces).
+Navigation rules: tapping the art surface first shows the overlay, second
+tap opens the main panel (consumed tap, as in WallPanel-style kiosks);
+any touch resets the idle timer server-side; leaving the room (presence
+off) eventually returns the panel to off. On the art surface itself:
+sideways swipe browses pieces (left = next, right = previous), swipe up
+opens the panel, swipe down opens Notifications, edge swipes open quick
+panels (bottom→Controls, top→Notifications, left→Apps, right→Settings),
+pull-down on the open panel closes it, and a double-tap from rest
+♥-favourites the current piece instead of opening the panel (overlay ♥
+button when the overlay is already up; a ♥ chip lingers bottom-right on
+favourited pieces). Hashes (`#/settings` etc.) are deep links only.
 
 ## Visual language
 

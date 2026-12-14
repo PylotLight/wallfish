@@ -179,53 +179,110 @@ async function cmd(path, body) {
   return r;
 }
 
-// Effective view: server off > art (server mode or #/art route) > dashboard page by route.
-function renderView() {
-  const r = route();
-  const showArt = serverMode === "art" || r === "art";
-  $("#artMode").hidden = !(serverMode !== "off" && showArt);
-  $("#offMode").hidden = serverMode !== "off";
-  $("#dashMode").hidden = !(serverMode === "dashboard" && !showArt);
-  for (const p of [
-    "controls",
-    "status",
-    "settings",
-    "apps",
-    "app-notes",
-    "app-japanese",
-    "app-voice",
-    "app-maps",
-    "app-chat",
-    "app-ai",
-  ]) {
-    const el = $("#page-" + p);
-    if (el) el.hidden = r !== p;
-  }
-  if (r !== (renderView as any)._prev) {
-    if (r === "app-notes") loadNotes();
-    if (r === "app-japanese") renderJapanese();
-    if (r === "app-chat") loadChat();
-    (renderView as any)._prev = r;
-  }
-  $$("[data-nav]").forEach((b) =>
-    b.classList.toggle("active", b.dataset.nav === r),
-  );
+// --- Main panel (slide-in glass takeover over the art) -------------------
+// Everything lives here now: Controls / Apps / Status / Settings tabs plus
+// mini-app pages. There is no separate dashboard/settings mode in the UI:
+// the server still owns off/art/dashboard for blanking, but the client
+// treats the panel as local UI over the art backdrop. (The old hash routes
+// mishmash caused the "swipes break / tap lands in Settings" weirdness: a
+// leftover #/settings hash + server-mode art rendered the wrong stack.)
+// Hashes remain only as deep links (#/settings, #/app-maps, …).
+const PANEL_VIEWS = [
+  "controls",
+  "apps",
+  "status",
+  "settings",
+  "app-notes",
+  "app-japanese",
+  "app-voice",
+  "app-maps",
+  "app-chat",
+  "app-ai",
+];
+let panelView = "controls";
+let prevServerMode = "";
+function panelOpen(): boolean {
+  return !$("#dashMode")?.hidden;
 }
-window.addEventListener("hashchange", renderView);
-// Explicit dock handlers (don't rely on hashchange alone — some webviews/touch stacks are flaky here).
-$$("[data-nav]").forEach((b) => {
-  b.addEventListener("click", () => {
-    location.hash = `#/${b.dataset.nav}`;
-    renderView();
-  });
+function showPanelView(view: string) {
+  if (!PANEL_VIEWS.includes(view)) view = "controls";
+  panelView = view;
+  for (const p of PANEL_VIEWS) {
+    const el = $("#page-" + p);
+    if (el) el.hidden = p !== view;
+  }
+  const tab = view.startsWith("app-") ? "apps" : view;
+  $$("[data-panel-tab]").forEach((b) =>
+    b.classList.toggle("active", (b as HTMLElement).dataset.panelTab === tab),
+  );
+  const back = $("#panelBack");
+  if (back) back.hidden = !view.startsWith("app-");
+  if (view === "app-notes") loadNotes();
+  if (view === "app-japanese") renderJapanese();
+  if (view === "app-chat") loadChat();
+  if (view === "status" && serverState) renderStatus(serverState);
+}
+function openPanel(view?: string) {
+  const dm = $("#dashMode");
+  if (!dm) return;
+  dm.hidden = false;
+  hideOverlay();
+  showPanelView(view || panelView || "controls");
+}
+function closePanel() {
+  const dm = $("#dashMode");
+  if (dm) dm.hidden = true;
+  panelView = "controls";
+  try {
+    setMapExpanded(false);
+  } catch {}
+}
+function renderView() {
+  const off = serverMode === "off";
+  $("#offMode").hidden = !off;
+  $("#artMode").hidden = off; // art backdrop under the panel for art+dashboard
+  if (off) {
+    closePanel();
+    closeNotifications();
+    hideOverlay();
+  } else if (
+    serverMode === "dashboard" &&
+    prevServerMode !== "dashboard" &&
+    !panelOpen()
+  ) {
+    // Another client/Electron touch switched the server to dashboard:
+    // reveal the panel once. Local closes aren't overridden (no transition).
+    openPanel("controls");
+  }
+  prevServerMode = serverMode;
+}
+function applyHashView() {
+  // NB: route() defaults "" -> "controls"; deep links must use the raw hash.
+  const r = location.hash.replace(/^#\/?/, "");
+  if (PANEL_VIEWS.includes(r)) openPanel(r);
+  else if (r === "art") closePanel();
+}
+window.addEventListener("hashchange", applyHashView);
+$$("[data-panel-tab]").forEach((b) =>
+  b.addEventListener("click", () =>
+    openPanel((b as HTMLElement).dataset.panelTab),
+  ),
+);
+$("#panelClose")?.addEventListener("click", closePanel);
+$("#panelBack")?.addEventListener("click", () => showPanelView("apps"));
+$("#panelAllOff")?.addEventListener("click", async () => {
+  await post("/api/voice/chat", { text: "all lights off" });
+  poll();
 });
 
 function applyPresenceUI(on) {
   presence = on;
-  $("#artPresence").textContent = on ? "presence detected" : "no presence";
-  $("#presenceBtn").textContent = on
-    ? "Simulate: person leaves"
-    : "Simulate: someone walks up";
+  // No presence labels on the panel itself anymore (harness button only).
+  const pb = $("#presenceBtn");
+  if (pb)
+    pb.textContent = on
+      ? "Simulate: person leaves"
+      : "Simulate: someone walks up";
 }
 
 // --- touch: first tap on art shows the overlay; second tap goes to controls.
@@ -239,12 +296,18 @@ function showOverlay() {
   overlayShown = true;
   const ov = $("#artOverlay");
   if (ov) ov.hidden = false;
+  try {
+    renderCornerInfo(serverState);
+  } catch {}
   resetOverlayTimer();
 }
 function hideOverlay() {
   overlayShown = false;
   const ov = $("#artOverlay");
   if (ov) ov.hidden = true;
+  try {
+    renderCornerInfo(serverState);
+  } catch {}
   if (overlayTimer) {
     clearTimeout(overlayTimer);
     overlayTimer = null;
@@ -262,7 +325,9 @@ function onTouch(source: string, ev?: any) {
     /* browser-only */
   }
   const inOverlay = Boolean(
-    ev?.target?.closest?.("#artOverlay, #controlSheet, #notifSheet, #osk"),
+    ev?.target?.closest?.(
+      "#artOverlay, #dashMode, #notifSheet, #osk, #cornerInfo",
+    ),
   );
   if (serverMode === "art") {
     if (inOverlay) {
@@ -275,14 +340,14 @@ function onTouch(source: string, ev?: any) {
       post("/api/touch", { source, intent: "overlay" });
       return;
     }
+    // Second tap: panel over the art (server also flips to dashboard, which
+    // renderView maps to the same panel — no mode/route desync possible).
     hideOverlay();
-    if (route() === "art") location.hash = "#/controls";
-    renderView();
+    openPanel("controls");
     post("/api/touch", { source, intent: "controls" });
     return;
   }
-  if (route() === "art") location.hash = "#/controls";
-  renderView();
+  openPanel("controls");
   post("/api/touch", { source, intent: "controls" });
 }
 // Tap is handled on pointerup (see gesture section) so swipes aren't misread as taps.
@@ -323,6 +388,95 @@ function updateQuickLights(s) {
         : "unreachable";
   }
 }
+// Quick aircon toggles inside the art overlay (same pattern as quick lights).
+let quickAcSig = "";
+function updateQuickAc(s) {
+  const acs = (s.devices || []).filter((d) => d.type === "wfrac");
+  const wrap = $("#quickAc");
+  if (!wrap) return;
+  const sig = acs.map((d) => d.id).join(",");
+  if (sig !== quickAcSig) {
+    quickAcSig = sig;
+    wrap.innerHTML = "";
+    for (const d of acs) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "quick-light";
+      b.dataset.quickac = d.id;
+      b.innerHTML = `${iconSvg(d.icon)}<span>${d.name}</span><span class="ql-state"></span>`;
+      b.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const cur = (serverState?.devices || []).find((x) => x.id === d.id);
+        await cmd("/api/wfrac", {
+          id: d.id,
+          action: "power",
+          on: !(cur?.on === true),
+        });
+        poll();
+      });
+      wrap.appendChild(b);
+    }
+  }
+  for (const d of acs) {
+    const el = document.querySelector(`[data-quickac="${d.id}"]`);
+    if (!el) continue;
+    el.classList.toggle("on", Boolean(d.on));
+    const st = el.querySelector(".ql-state");
+    if (st)
+      st.textContent =
+        d.available === false && d.indoor_temp_c == null
+          ? "unreachable"
+          : `${d.on ? "on" : "off"} · ${fmtT(d.indoor_temp_c)} · ${d.ac_mode ?? "?"}`;
+  }
+}
+// Corner glance at rest (bottom-left): lights-on count + one chip per aircon
+// with live indoor temp. Tap anywhere on it opens the Controls panel.
+let cornerSig = "";
+function renderCornerInfo(s) {
+  const wrap = $("#cornerInfo");
+  if (!wrap) return;
+  const devs = s.devices || [];
+  const sig = devs.map((d) => `${d.id}:${d.type}`).join(",");
+  if (sig !== cornerSig) {
+    cornerSig = sig;
+    wrap.innerHTML = "";
+    const lifx = devs.filter((d) => d.type === "lifx");
+    if (lifx.length) {
+      const c = document.createElement("span");
+      c.className = "corner-chip";
+      c.dataset.corner = "lights";
+      c.innerHTML = `${iconSvg("bulb")}<span class="cc-text"></span>`;
+      wrap.appendChild(c);
+    }
+    for (const d of devs.filter((x) => x.type === "wfrac")) {
+      const c = document.createElement("span");
+      c.className = "corner-chip";
+      c.dataset.corner = d.id;
+      c.innerHTML = `${iconSvg(d.icon)}<span class="cc-text"></span>`;
+      wrap.appendChild(c);
+    }
+  }
+  const lifx = devs.filter((d) => d.type === "lifx");
+  const lc = wrap.querySelector('[data-corner="lights"]');
+  if (lc) {
+    const n = lifx.filter((d) => d.on).length;
+    lc.classList.toggle("on", n > 0);
+    lc.querySelector(".cc-text")!.textContent =
+      n > 0 ? `${n} light${n === 1 ? "" : "s"} on` : "lights off";
+  }
+  for (const d of devs.filter((x) => x.type === "wfrac")) {
+    const c = wrap.querySelector(`[data-corner="${d.id}"]`);
+    if (!c) continue;
+    c.classList.toggle("on", Boolean(d.on));
+    const t = c.querySelector(".cc-text")!;
+    t.innerHTML =
+      d.available === false && d.indoor_temp_c == null
+        ? `${escapeHtml(d.name)} <span class="cc-dim">unreachable</span>`
+        : `${escapeHtml(d.name)} <span class="cc-dim">${fmtT(d.indoor_temp_c)} · ${d.ac_mode ?? "?"}${d.on ? ` set ${fmtT(d.preset_temp_c)}` : ""}</span>`;
+  }
+  wrap.hidden = overlayShown || wrap.children.length === 0;
+}
+$("#cornerInfo")?.addEventListener("click", () => openPanel("controls"));
 document.addEventListener("keydown", (e) => {
   if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || ""))
     return;
@@ -1407,14 +1561,15 @@ async function poll() {
   }
   updateTiles(serverState);
   updateQuickLights(serverState);
+  updateQuickAc(serverState);
+  renderCornerInfo(serverState);
   applyServerSettings(serverState);
   renderApps(serverState);
-  if (!$("#controlSheet")?.hidden) renderControlSheet(serverState);
   if (!$("#notifSheet")?.hidden) renderNotifications(serverState);
-  if (route() === "app-chat" && Date.now() - lastChatLoad > 8000) loadChat();
+  if (panelView === "app-chat" && Date.now() - lastChatLoad > 8000) loadChat();
   if (serverState.news?.length && $("#newsTitle").textContent === "—")
     rotateNews();
-  if (route() === "status") renderStatus(serverState);
+  if (panelView === "status") renderStatus(serverState);
   if (serverState.events)
     $("#log").innerHTML = serverState.events
       .map((e) => `<li>${e.replace(/</g, "&lt;")}</li>`)
@@ -1470,11 +1625,7 @@ function renderApps(s) {
     el.className = "app-card" + (enabled ? "" : " disabled");
     if (enabled) (el as HTMLButtonElement).type = "button";
     el.innerHTML = `${iconSvg(app.icon)}<span class="app-name">${app.name}</span><span class="app-desc">${enabled ? app.desc : "Disabled — enable in Settings"}</span>`;
-    if (enabled)
-      el.addEventListener("click", () => {
-        location.hash = `#/app-${app.id}`;
-        renderView();
-      });
+    if (enabled) el.addEventListener("click", () => openPanel(`app-${app.id}`));
     grid.appendChild(el);
   }
 }
@@ -1978,54 +2129,7 @@ $$("[data-voice-cmd]").forEach((b) =>
   }),
 );
 
-// --- Gesture sheets: swipe up = controls panel (over art), swipe down = notifications
-let sheetSig = "";
-function renderControlSheet(s) {
-  const wrap = $("#sheetTiles");
-  if (!wrap || !s?.devices) return;
-  const sig = s.devices.map((d) => `${d.id}:${d.type}`).join(",");
-  if (sig !== sheetSig) {
-    sheetSig = sig;
-    wrap.innerHTML = "";
-    for (const d of s.devices) {
-      const row = document.createElement("div");
-      row.className = "sheet-row";
-      row.dataset.sheet = d.id;
-      let controls = "";
-      if (d.type === "lifx") {
-        controls = `<span class="sheet-controls">
-          <input type="range" min="5" max="100" step="1" value="${d.brightness_pct ?? 60}" data-sheet-bright aria-label="${d.name} brightness">
-          <button type="button" class="temp-chip" data-sheet-temp="2200">2200K</button>
-          <button type="button" class="temp-chip" data-sheet-temp="2700">2700K</button>
-          <button type="button" class="temp-chip" data-sheet-temp="4000">4000K</button></span>`;
-      } else if (d.type === "wfrac") {
-        controls = `<span class="sheet-controls">
-          <button type="button" data-sheet-acstep="-0.5">−</button><b class="sheet-val"></b><button type="button" data-sheet-acstep="0.5">+</button></span>`;
-      } else if (d.type === "climate") {
-        controls = `<span class="sheet-controls">
-          <button type="button" data-sheet-step="-0.5">−</button><b class="sheet-val"></b><button type="button" data-sheet-step="0.5">+</button></span>`;
-      }
-      row.innerHTML = `<button type="button" class="sheet-main">${iconSvg(d.icon)}<span class="sheet-name">${d.name}</span><span class="sheet-state"></span></button>${controls}`;
-      wrap.appendChild(row);
-    }
-  }
-  for (const d of s.devices) {
-    const row = wrap.querySelector(`[data-sheet="${d.id}"]`);
-    if (!row) continue;
-    row.classList.toggle("on", d.type !== "climate" && Boolean(d.on));
-    const st = row.querySelector(".sheet-state");
-    if (st) st.textContent = tileStateText(d);
-    const range = row.querySelector("[data-sheet-bright]");
-    if (range && d.brightness_pct != null && document.activeElement !== range)
-      range.value = d.brightness_pct;
-    const val = row.querySelector(".sheet-val");
-    if (val)
-      val.textContent =
-        d.type === "wfrac"
-          ? `set ${fmtT(d.preset_temp_c)}`
-          : `${(d.value ?? 21).toFixed(1)}${d.unit || ""}`;
-  }
-}
+// --- Notifications sheet (swipe down / top edge)
 let notifTab = "alerts";
 function renderNotifications(s) {
   const list = $("#notifList"),
@@ -2039,7 +2143,7 @@ function renderNotifications(s) {
   ).length;
   if (summary) {
     summary.textContent =
-      `Mode ${s.mode} · presence ${s.presence ? "detected" : "none"} · MQTT ${s.mqtt_connected ? "connected" : "reconnecting"} · ${onCount} light(s) on` +
+      `Mode ${s.mode} · MQTT ${s.mqtt_connected ? "connected" : "reconnecting"} · ${onCount} light(s) on` +
       (s.settings?.tv?.enabled && s.tv_on === true ? " · TV on (dimmed)" : "");
   }
   const row = (t, x) =>
@@ -2113,15 +2217,6 @@ $$("[data-notif-tab]").forEach((b) => {
     if (serverState) renderNotifications(serverState);
   });
 });
-function openControlSheet() {
-  if (serverState) renderControlSheet(serverState);
-  const sh = $("#controlSheet");
-  if (sh) sh.hidden = false;
-}
-function closeControlSheet() {
-  const sh = $("#controlSheet");
-  if (sh) sh.hidden = true;
-}
 function openNotifications() {
   if (serverState) renderNotifications(serverState);
   const sh = $("#notifSheet");
@@ -2131,110 +2226,109 @@ function closeNotifications() {
   const sh = $("#notifSheet");
   if (sh) sh.hidden = true;
 }
-$("#sheetClose")?.addEventListener("click", closeControlSheet);
 $("#notifClose")?.addEventListener("click", closeNotifications);
-$("#sheetAllOff")?.addEventListener("click", async () => {
-  await post("/api/voice/chat", { text: "all lights off" });
-  poll();
-});
-$("#sheetTiles")?.addEventListener("click", async (e) => {
-  const rowEl = e.target.closest("[data-sheet]");
-  if (!rowEl) return;
-  const dev = (serverState?.devices || []).find(
-    (d) => d.id === rowEl.dataset.sheet,
-  );
-  if (!dev) return;
-  const tempBtn = e.target.closest("[data-sheet-temp]");
-  const acStepBtn = e.target.closest("[data-sheet-acstep]");
-  const stepBtn = e.target.closest("[data-sheet-step]");
-  if (acStepBtn) {
-    await cmd("/api/wfrac", {
-      id: dev.id,
-      action: "temp",
-      preset_temp_c:
-        Math.round(
-          ((dev.preset_temp_c ?? 24) +
-            parseFloat(acStepBtn.dataset.sheetAcstep)) *
-            2,
-        ) / 2,
-    });
-    poll();
-    return;
-  }
-  if (tempBtn) {
-    await cmd("/api/lifx", {
-      id: dev.id,
-      action: "temp",
-      kelvin: parseInt(tempBtn.dataset.sheetTemp, 10),
-    });
-    poll();
-    return;
-  }
-  if (stepBtn) {
-    await post("/api/thermostat", {
-      value: (dev.value ?? 21) + parseFloat(stepBtn.dataset.sheetStep),
-    });
-    poll();
-    return;
-  }
-  if (e.target.closest(".sheet-main") && dev.type !== "climate") {
-    if (dev.type === "wfrac") {
-      await cmd("/api/wfrac", {
-        id: dev.id,
-        action: "power",
-        on: !(dev.on === true),
-      });
-    } else {
-      await cmd("/api/light", { id: dev.id, on: !(dev.on === true) });
-    }
-    poll();
-  }
-});
-$("#sheetTiles")?.addEventListener("change", async (e) => {
-  const range = e.target.closest("[data-sheet-bright]");
-  if (!range) return;
-  const rowEl = range.closest("[data-sheet]");
-  await cmd("/api/lifx", {
-    id: rowEl.dataset.sheet,
-    action: "brightness",
-    brightness_pct: parseInt(range.value, 10),
-  });
-  poll();
-});
-// Swipe tracking on the stage (art mode has touch-action:none so gestures reach us reliably).
+
+// --- Gestures ---------------------------------------------------------------
+// Middle of the art screen: sideways = browse art, swipe up = main panel,
+// swipe down = notifications, tap = overlay (second tap = panel),
+// double-tap = favourite. Edges: bottom-edge up = Controls panel, top-edge
+// down = Notifications, left-edge right = Apps panel, right-edge left =
+// Settings panel. Panel open: pull down anywhere on it closes it (unless a
+// panel page is scrolled down — then the swipe belongs to the content).
+// Notifications open: swipe up anywhere closes them.
+//
+// Robustness (the old "swipes randomly break" bug): some browsers/webviews
+// (Brave fullscreen, assorted touch stacks) lose or reorder pointerup. The
+// old handler kept a stale gesture forever on a pointerId mismatch, wedging
+// all later input until reload. Now ANY pointerup/cancel/lostpointercapture
+// clears tracking, pointermove keeps the last position (so a mid-swipe
+// cancel still evaluates), and a fresh pointerdown replaces stale state.
 let gesture: any = null;
+const EDGE_PX = 32;
+const SWIPE_MIN = 55;
 stage.addEventListener("pointerdown", (e) => {
-  gesture = { x: e.clientX, y: e.clientY, id: e.pointerId };
+  gesture = {
+    x: e.clientX,
+    y: e.clientY,
+    lx: e.clientX,
+    ly: e.clientY,
+    id: e.pointerId,
+  };
 });
-stage.addEventListener("pointerup", (e) => {
-  if (!gesture || e.pointerId !== gesture.id) {
-    if (!gesture) onTouch("pointer", e);
+stage.addEventListener("pointermove", (e) => {
+  if (gesture && e.pointerId === gesture.id) {
+    gesture.lx = e.clientX;
+    gesture.ly = e.clientY;
+  }
+});
+function endGesture(e: any, cancelled: boolean) {
+  const g = gesture;
+  gesture = null; // ALWAYS clear — a lost pointerup must never wedge input.
+  if (!g) {
+    if (!cancelled) onTouch("pointer", e);
     return;
   }
-  const dy = e.clientY - gesture.y,
-    dx = e.clientX - gesture.x;
-  gesture = null;
+  if (e.pointerId !== g.id) return; // stray pointer; state already cleared
+  const x1 = cancelled ? g.lx : e.clientX;
+  const y1 = cancelled ? g.ly : e.clientY;
+  const dx = x1 - g.x;
+  const dy = y1 - g.y;
+  const rect = stage.getBoundingClientRect();
+  const edgeL = g.x - rect.left < EDGE_PX;
+  const edgeR = rect.right - g.x < EDGE_PX;
+  const edgeT = g.y - rect.top < EDGE_PX;
+  const edgeB = rect.bottom - g.y < EDGE_PX;
   const inChrome = Boolean(
-    e.target.closest?.("#artOverlay, #controlSheet, #notifSheet, #osk"),
+    e.target.closest?.(
+      "#artOverlay, #dashMode, #notifSheet, #osk, #cornerInfo",
+    ),
   );
-  const sheetOpen = !$("#controlSheet")?.hidden || !$("#notifSheet")?.hidden;
-  const isVerticalSwipe =
-    Math.abs(dy) >= 60 && Math.abs(dy) > Math.abs(dx) * 1.4;
-  const isHorizontalSwipe =
-    Math.abs(dx) >= 60 && Math.abs(dx) > Math.abs(dy) * 1.4;
-  if (isHorizontalSwipe) {
-    // Sideways = browse artwork (art mode, no sheet in the way): left = next, right = previous.
-    if (serverMode === "art" && !sheetOpen && !inChrome)
-      stepArt(dx < 0 ? 1 : -1);
-    // A swipe is never a tap (also keeps dashboard slider drags from firing onTouch).
+  const adx = Math.abs(dx);
+  const ady = Math.abs(dy);
+  const vert = ady >= SWIPE_MIN && ady > adx * 1.3;
+  const horiz = adx >= SWIPE_MIN && adx > ady * 1.3;
+
+  if (panelOpen()) {
+    if (vert && dy > 0) {
+      const scroller = e.target.closest?.(".page");
+      if (!(scroller && scroller.scrollTop > 4)) closePanel();
+    }
+    return; // everything else inside the panel is content interaction
+  }
+  if (!$("#notifSheet")?.hidden) {
+    if (vert && dy < 0) closeNotifications();
     return;
   }
-  if (!isVerticalSwipe) {
-    // Tap. In art mode a quick second tap on the artwork itself (the first
-    // tap just showed the overlay) favourites the piece instead of opening
-    // controls. With the overlay already up, use its ♥ button — a tap on art
-    // then still goes straight to controls, as before.
-    if (serverMode === "art" && !inChrome) {
+  if (serverMode === "off") {
+    if (!cancelled) onTouch("pointer", e);
+    return;
+  }
+  // Edge panels (backdrop art only; middle stays for art browsing/taps).
+  if (edgeB && vert && dy < 0) {
+    openPanel("controls");
+    return;
+  }
+  if (edgeT && vert && dy > 0) {
+    openNotifications();
+    return;
+  }
+  if (edgeL && horiz && dx > 0) {
+    openPanel("apps");
+    return;
+  }
+  if (edgeR && horiz && dx < 0) {
+    openPanel("settings");
+    return;
+  }
+  if (horiz) {
+    if (!inChrome) stepArt(dx < 0 ? 1 : -1);
+    return;
+  }
+  if (!vert) {
+    if (cancelled) return;
+    // Tap. A quick second tap on the artwork (first tap showed the overlay)
+    // favourites the piece instead of opening the panel.
+    if (!inChrome) {
       const now = Date.now();
       const dbl =
         lastArtTap &&
@@ -2255,29 +2349,19 @@ stage.addEventListener("pointerup", (e) => {
     onTouch("pointer", e);
     return;
   }
-  // Vertical swipes are active in art mode, when a sheet is open, or from the dashboard top bar.
-  const fromDashTop = Boolean(e.target.closest?.(".dash-top"));
-  if (serverMode === "art" || sheetOpen || fromDashTop) {
-    if (dy < 0) {
-      // swipe up
-      if (!$("#notifSheet")?.hidden) closeNotifications();
-      else if (serverMode === "art") openControlSheet();
-      else if (serverMode === "dashboard") post("/api/mode", { mode: "art" });
-    } else {
-      // swipe down
-      if (!$("#controlSheet")?.hidden) closeControlSheet();
-      else if (serverMode !== "off") openNotifications();
-    }
-    return;
-  }
-  onTouch("pointer", e);
-});
-stage.addEventListener("pointercancel", () => {
+  // Middle vertical swipes on the backdrop.
+  if (inChrome) return;
+  if (dy < 0) openPanel("controls");
+  else openNotifications();
+}
+stage.addEventListener("pointerup", (e) => endGesture(e, false));
+stage.addEventListener("pointercancel", (e) => endGesture(e, true));
+stage.addEventListener("lostpointercapture", () => {
   gesture = null;
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    closeControlSheet();
+    closePanel();
     closeNotifications();
     hideOverlay();
   }
@@ -2594,9 +2678,9 @@ async function init() {
   });
   sel.value = "radxa32";
   applyUiPrefs();
-  if (!location.hash) location.hash = "#/controls";
   renderProfile();
   renderView();
+  applyHashView(); // deep link only (#/settings, #/app-maps…); default = art
   await initArt();
   // Idle/art-interval come from persisted server settings (poll syncs selects).
   await setPresence(true);

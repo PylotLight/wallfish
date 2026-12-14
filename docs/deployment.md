@@ -72,6 +72,17 @@ applies `display_brightness_pct` when the TV-dim rule fires. A plain Chromium
 kiosk (`chromium --kiosk --app=http://…`) renders fine but cannot blank the
 monitor by itself, so keep the shell (or a two-line agent) for the panel.
 
+**Browser vs Electron shell, again:** the web UI is identical in both — the
+portal does all state/control logic either way. What a browser tab *can't*
+do is anything host-level: no DPMS/HDMI-CEC/DDC commands (page JS is
+sandboxed by design), no real kiosk lockdown (fullscreen is escapable,
+browser UI/notifications/updates intrude), no watchdog reload. Brave in
+particular has flaky pointer behaviour around fullscreen that can lose
+`pointerup` events (the panel's gesture handler now tolerates that, but it's
+one more reason). So: **browser for testing/phones, Electron thin-client
+shell on the wall device** — it's still not a server, just the display
+agent. Shell updates are rare (only when kiosk plumbing changes).
+
 ## Standalone
 
 `sudo ./install.sh` creates a versioned layout:
