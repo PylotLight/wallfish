@@ -228,6 +228,7 @@ function openPanel(view?: string) {
   const dm = $("#dashMode");
   if (!dm) return;
   dm.hidden = false;
+  setForecastOpen(false);
   hideOverlay();
   showPanelView(view || panelView || "controls");
 }
@@ -247,6 +248,7 @@ function renderView() {
     closePanel();
     closeNotifications();
     hideOverlay();
+    setForecastOpen(false);
   } else if (
     serverMode === "dashboard" &&
     prevServerMode !== "dashboard" &&
@@ -295,6 +297,7 @@ function applyPresenceUI(on) {
 let overlayShown = false;
 let overlayTimer: ReturnType<typeof setTimeout> | null = null;
 function showOverlay() {
+  setForecastOpen(false);
   overlayShown = true;
   const ov = $("#artOverlay");
   if (ov) ov.hidden = false;
@@ -328,7 +331,7 @@ function onTouch(source: string, ev?: any) {
   }
   const inOverlay = Boolean(
     ev?.target?.closest?.(
-      "#artOverlay, #dashMode, #notifSheet, #osk, #cornerInfo",
+      "#artOverlay, #dashMode, #notifSheet, #osk, #cornerInfo, #artWeatherBox",
     ),
   );
   if (serverMode === "art") {
@@ -480,7 +483,13 @@ function renderCornerInfo(s) {
 }
 $("#cornerInfo")?.addEventListener("click", () => openPanel("controls"));
 document.addEventListener("keydown", (e) => {
-  if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || ""))
+  if (
+    e.key === "Escape" ||
+    e.key === "Tab" ||
+    (e.target as HTMLElement)?.closest(
+      "button, a, input, select, textarea, [contenteditable]",
+    )
+  )
     return;
   if (e.key.toLowerCase() === "p") setPresence(!presence);
   else onTouch("key");
@@ -1151,6 +1160,7 @@ function showArtAt(idx: number) {
   }
 }
 function advanceArt() {
+  if (serverMode === "off" || document.hidden) return;
   showArtAt(artIdx + 1);
 }
 function stepArt(dir: number) {
@@ -1265,6 +1275,7 @@ async function initArt() {
 
 // News ticker (art overlay)
 function rotateNews() {
+  if (serverMode === "off" || document.hidden) return;
   if (serverState?.settings?.news_enabled === false) {
     const b = $("#newsBox");
     if (b) b.hidden = true;
@@ -1288,8 +1299,9 @@ function rotateNews() {
   }, 350);
 }
 
-// Clock + countdown + weather text; transitions are the server's job now.
+// Clock and countdown; transitions are the server's job.
 function tick() {
+  if (document.hidden) return;
   const now = new Date();
   const hourCycle = serverState?.settings?.clock_24h ? "h23" : undefined;
   const hhmm = now.toLocaleTimeString([], {
@@ -1297,13 +1309,19 @@ function tick() {
     minute: "2-digit",
     hourCycle,
   });
-  $("#artClock").textContent = hhmm;
-  $("#offClock").textContent = hhmm;
-  $("#artDate").textContent = now.toLocaleDateString([], {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-  });
+  if (serverMode === "off") {
+    if ($("#offClock").textContent !== hhmm) $("#offClock").textContent = hhmm;
+    return;
+  }
+  if ($("#artClock").textContent !== hhmm) {
+    $("#artClock").textContent = hhmm;
+    $("#artDate").textContent = now.toLocaleDateString([], {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+    });
+  }
+  if (!panelOpen() || panelView !== "controls") return;
   $("#dashClock").textContent = now.toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit",
@@ -1318,18 +1336,71 @@ function tick() {
     );
     $("#idleChip").textContent =
       `idle ${idleFor}s / ${serverState.idle_seconds}s → art`;
-    const w = serverState.weather;
-    if (w && w.temp_c != null) {
-      $("#weatherTemp").textContent = `${Math.round(w.temp_c)}°`;
-      $("#weatherLabel").textContent = w.label || "";
-      $("#weatherHiLo").textContent =
-        w.max_c != null && w.min_c != null
-          ? `H ${Math.round(w.max_c)}° · L ${Math.round(w.min_c)}°`
-          : "";
-      $("#weatherPlace").textContent = w.place || "";
-    }
   }
 }
+
+let renderedWeatherAt: number | undefined;
+let renderedForecastAt: number | undefined;
+const forecastWeekday = new Intl.DateTimeFormat(undefined, {
+  weekday: "short",
+  timeZone: "UTC",
+});
+function renderWeather() {
+  const w = serverState?.weather;
+  if (w && renderedWeatherAt !== w.updated_at) {
+    renderedWeatherAt = w.updated_at;
+    $("#weatherTemp").textContent = Number.isFinite(w.temp_c)
+      ? `${Math.round(w.temp_c)}°`
+      : "—";
+    $("#weatherLabel").textContent = w.label || "";
+  }
+  if ($("#weatherForecast").hidden) return;
+  const stale = w?.updated_at && Date.now() - w.updated_at > 45 * 60_000;
+  $("#weatherForecastPlace").textContent = [
+    w?.place,
+    stale ? "Forecast may be out of date" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  if (w?.updated_at && renderedForecastAt === w.updated_at) return;
+  renderedForecastAt = w?.updated_at;
+  const temp = (v: number | null) =>
+    Number.isFinite(v) ? `${Math.round(v!)}°` : "—";
+  $("#weatherDays").innerHTML = w?.forecast?.length
+    ? w.forecast
+        .map((day) => {
+          const date = new Date(`${day.date}T00:00:00Z`);
+          return `<div class="weather-day">
+          <strong>${forecastWeekday.format(date)}</strong>
+          <span class="muted">${escapeHtml(day.label || "—")}</span>
+          <span aria-label="High ${temp(day.max_c)}, low ${temp(day.min_c)}">${temp(day.max_c)} / ${temp(day.min_c)}</span>
+          <span class="muted" aria-label="Chance of rain ${day.rain_pct ?? "unknown"} percent">${Number.isFinite(day.rain_pct) ? `${day.rain_pct}%` : "—"}</span>
+        </div>`;
+        })
+        .join("")
+    : '<p class="muted">Forecast unavailable.</p>';
+}
+
+function setForecastOpen(open: boolean, restoreFocus = false) {
+  const forecast = $("#weatherForecast");
+  if (forecast.hidden === !open) return;
+  forecast.hidden = !open;
+  $("#weatherToggle").setAttribute("aria-expanded", String(open));
+  if (open) {
+    renderWeather();
+    $("#weatherClose").focus();
+  } else if (restoreFocus) {
+    $("#weatherToggle").focus();
+  }
+}
+$("#weatherToggle").addEventListener("click", () => {
+  hideOverlay();
+  lastArtTap = null;
+  setForecastOpen($("#weatherForecast").hidden);
+});
+$("#weatherClose").addEventListener("click", () =>
+  setForecastOpen(false, true),
+);
 
 const ACCENTS = {
   green: "#7ee2a8",
@@ -1471,7 +1542,9 @@ function applyServerSettings(s) {
     ?.style.setProperty("--accent", ACCENTS[st.accent] || ACCENTS.green);
   document.body.classList.toggle("compact", st.ui_density === "compact");
   const wx = $("#artWeatherBox");
-  if (wx) wx.style.display = st.weather_enabled === false ? "none" : "";
+  if (wx) wx.hidden = st.weather_enabled === false;
+  if (wx?.hidden) setForecastOpen(false);
+  else renderWeather();
   const pct = s.display_brightness_pct ?? 100;
   const stageEl = $("#stage");
   if (stageEl)
@@ -1546,14 +1619,25 @@ async function applyPortalUpdate() {
 $("#updateNowBtn")?.addEventListener("click", applyPortalUpdate);
 $("#setUpdateApply")?.addEventListener("click", applyPortalUpdate);
 
+let polling = false;
 async function poll() {
+  if (polling) return;
+  polling = true;
   try {
-    serverState = await (await fetch("/api/state")).json();
+    const response = await fetch("/api/state", {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return;
+    serverState = await response.json();
   } catch {
     return;
+  } finally {
+    polling = false;
   }
-  if (serverState.mode && serverState.mode !== serverMode)
+  if (serverState.mode && serverState.mode !== serverMode) {
     serverMode = serverState.mode;
+    tick();
+  }
   renderView();
   if (
     typeof serverState.presence === "boolean" &&
@@ -2391,6 +2475,7 @@ $$("[data-notif-tab]").forEach((b) => {
   });
 });
 function openNotifications() {
+  setForecastOpen(false);
   if (serverState) renderNotifications(serverState);
   const sh = $("#notifSheet");
   if (sh) sh.hidden = false;
@@ -2453,7 +2538,7 @@ function endGesture(e: any, cancelled: boolean) {
   const edgeB = rect.bottom - g.y < EDGE_PX;
   const inChrome = Boolean(
     e.target.closest?.(
-      "#artOverlay, #dashMode, #notifSheet, #osk, #cornerInfo",
+      "#artOverlay, #dashMode, #notifSheet, #osk, #cornerInfo, #artWeatherBox",
     ),
   );
   const adx = Math.abs(dx);
@@ -2461,6 +2546,11 @@ function endGesture(e: any, cancelled: boolean) {
   const vert = ady >= SWIPE_MIN && ady > adx * 1.3;
   const horiz = adx >= SWIPE_MIN && adx > ady * 1.3;
 
+  if (!$("#weatherForecast").hidden) {
+    if ((vert && dy < 0) || !e.target.closest?.("#artWeatherBox"))
+      setForecastOpen(false);
+    return;
+  }
   if (panelOpen()) {
     if (vert && dy > 0) {
       const scroller = e.target.closest?.(".page");
@@ -2534,6 +2624,7 @@ stage.addEventListener("lostpointercapture", () => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
+    setForecastOpen(false, true);
     closePanel();
     closeNotifications();
     hideOverlay();
@@ -2854,10 +2945,13 @@ async function init() {
   renderProfile();
   renderView();
   applyHashView(); // deep link only (#/settings, #/app-maps…); default = art
-  await initArt();
+  $("#artA").src = "/art/gen/1.svg";
+  $("#artA").classList.add("show");
+  void initArt(); // Online art discovery should not delay the first state poll.
   // Idle/art-interval come from persisted server settings (poll syncs selects).
   await setPresence(true);
-  setInterval(tick, 500);
+  tick();
+  setInterval(tick, 1000);
   setInterval(poll, 1500);
   setInterval(rotateNews, 7000);
   poll();

@@ -207,9 +207,16 @@ function applyMode(mode: string): void {
 }
 
 function startModePoll(): void {
+  let statePath = "/api/display";
+  const base = CFG.portalUrl.replace(/\/$/, "");
   const tick = async () => {
     try {
-      const r = await fetch(`${CFG.portalUrl.replace(/\/$/, "")}/api/state`);
+      const signal = AbortSignal.timeout(4000);
+      let r = await fetch(`${base}${statePath}`, { signal });
+      if (r.status === 404 && statePath === "/api/display") {
+        statePath = "/api/state"; // Older portals still expose display state here.
+        r = await fetch(`${base}${statePath}`, { signal });
+      }
       if (r.ok) {
         const s = await r.json();
         if (s && typeof s.mode === "string") applyMode(s.mode);
@@ -218,10 +225,11 @@ function startModePoll(): void {
       }
     } catch {
       /* portal briefly down; load watchdog handles the UI side */
+    } finally {
+      if (!quitting) setTimeout(tick, Math.max(500, CFG.pollMs));
     }
   };
-  tick();
-  setInterval(tick, Math.max(500, CFG.pollMs));
+  void tick();
 }
 
 function createWindow(): BrowserWindow {

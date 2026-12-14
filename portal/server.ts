@@ -1709,30 +1709,68 @@ const WEATHER_LABELS: Record<number, string> = {
   51: "light drizzle",
   53: "drizzle",
   55: "drizzle",
+  56: "freezing drizzle",
+  57: "freezing drizzle",
   61: "light rain",
   63: "rain",
   65: "heavy rain",
+  66: "freezing rain",
+  67: "freezing rain",
   71: "light snow",
   73: "snow",
   75: "heavy snow",
+  77: "snow grains",
   80: "showers",
   81: "showers",
   82: "heavy showers",
+  85: "snow showers",
+  86: "snow showers",
   95: "thunderstorm",
   96: "thunderstorm",
   99: "thunderstorm",
 };
+let weatherRequest = 0;
 async function fetchWeather(): Promise<void> {
   const w = settings.weather_location;
   if (!w) return;
-  const url =
-    `https://api.open-meteo.com/v1/forecast?latitude=${w.latitude}&longitude=${w.longitude}` +
-    `&current=temperature_2m,weather_code&timezone=${encodeURIComponent(w.timezone || CONFIG.weather?.timezone || "UTC")}` +
-    `&daily=temperature_2m_max,temperature_2m_min,weather_code`;
+  const request = ++weatherRequest;
+  const params = new URLSearchParams({
+    latitude: String(w.latitude),
+    longitude: String(w.longitude),
+    timezone: w.timezone || CONFIG.weather?.timezone || "UTC",
+    current: "temperature_2m,weather_code",
+    daily:
+      "temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max",
+    forecast_days: "5",
+  });
   try {
-    const data: any = await (await fetch(url)).json();
+    const response = await fetch(
+      `https://api.open-meteo.com/v1/forecast?${params}`,
+      {
+        signal: AbortSignal.timeout(8000),
+      },
+    );
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
     const cur = data.current || {},
       daily = data.daily || {};
+    if (!Number.isFinite(cur.temperature_2m))
+      throw new Error("No current temperature");
+    if (request !== weatherRequest) return;
+    const forecast = (Array.isArray(daily.time) ? daily.time : [])
+      .slice(0, 5)
+      .map((date, i) => ({
+        date,
+        label: WEATHER_LABELS[daily.weather_code?.[i]] || "",
+        max_c: daily.temperature_2m_max?.[i] ?? null,
+        min_c: daily.temperature_2m_min?.[i] ?? null,
+        rain_pct: daily.precipitation_probability_max?.[i] ?? null,
+      }))
+      .filter(
+        ({ date }) =>
+          /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+          Number.isFinite(Date.parse(`${date}T00:00:00Z`)),
+      );
     weather.data = {
       temp_c: cur.temperature_2m,
       code: cur.weather_code,
@@ -1740,6 +1778,8 @@ async function fetchWeather(): Promise<void> {
       max_c: daily.temperature_2m_max?.[0] ?? null,
       min_c: daily.temperature_2m_min?.[0] ?? null,
       place: w.label || "",
+      forecast,
+      updated_at: Date.now(),
     };
     weather.fetched = Date.now() / 1000;
   } catch (e) {
@@ -2194,8 +2234,7 @@ function publicState(): any {
     demo: DEMO,
     settings: publicSettings(),
     tv_on: tvOn,
-    display_brightness_pct:
-      settings.tv.enabled && tvOn === true ? settings.tv.dim_pct : 100,
+    display_brightness_pct: displayBrightness(),
     update: updateState,
     version: VERSION,
     uptime_seconds: Math.floor(Date.now() / 1000) - START,
@@ -2204,6 +2243,10 @@ function publicState(): any {
 }
 const jsonRes = (obj: unknown) =>
   Response.json(obj, { headers: { "Cache-Control": "no-store" } });
+
+function displayBrightness() {
+  return settings.tv.enabled && tvOn === true ? settings.tv.dim_pct : 100;
+}
 
 // Only project fields used by the panel; upstream responses contain file paths,
 // indexer details and failure diagnostics.
@@ -3090,6 +3133,11 @@ const server = Bun.serve({
         return await handlePost(p, req);
       if (req.method === "GET" && p === "/api/state")
         return jsonRes(publicState());
+      if (req.method === "GET" && p === "/api/display")
+        return jsonRes({
+          mode: state.mode,
+          display_brightness_pct: displayBrightness(),
+        });
 
       if (req.method === "GET" && p === "/api/notes") return jsonRes(notes);
       if (req.method === "GET" && p === "/api/showflow")

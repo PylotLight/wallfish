@@ -33,9 +33,20 @@
           <div id="artDate">—</div>
         </div>
         <div class="art-top-right" id="artWeatherBox">
-          <span class="w-temp" id="weatherTemp">--°</span>
-          <span class="w-meta2"><span id="weatherLabel">—</span> <span id="weatherHiLo"></span></span>
-          <span class="w-place" id="weatherPlace"></span>
+          <button type="button" id="weatherToggle" aria-controls="weatherForecast" aria-expanded="false" aria-label="Weather forecast">
+            <span class="w-temp" id="weatherTemp">—</span>
+            <span class="w-meta2" id="weatherLabel"></span>
+            <span aria-hidden="true">⌄</span>
+          </button>
+          <section id="weatherForecast" aria-labelledby="weatherForecastTitle" hidden>
+            <div class="weather-heading">
+              <h2 id="weatherForecastTitle">5-day forecast</h2>
+              <button type="button" id="weatherClose" aria-label="Close forecast">×</button>
+            </div>
+            <p id="weatherForecastPlace" class="muted"></p>
+            <p class="weather-units muted">High / low °C · Chance of rain</p>
+            <div id="weatherDays"></div>
+          </section>
           <span class="chip demo-chip" hidden>DEMO · virtual lights</span>
         </div>
         <div id="artFav" class="glass chip-art" hidden aria-label="Favourited artwork"></div>
