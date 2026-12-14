@@ -1220,9 +1220,12 @@ function renderProfile() {
 // Immich) — there is no generated placeholder fallback: an empty pool
 // simply leaves the dark art backdrop under the clock/weather. Rotation
 // avoids repeats via the server-persisted seen history (/api/art/seen,
-// annotated as `seen` on /api/artlist): advance/next picks the next unseen
-// piece, then a favourite, and resets history only when the whole
-// non-favourite pool has been seen. Swipe-back walks the play stack.
+// annotated as `seen` on /api/artlist): advance/next picks a RANDOM unseen
+// piece, and fresh online batches are merged in automatically as the
+// unseen pool runs low (replenishArtList) — online sources are effectively
+// endless, so repeats basically never happen. History is reset only when
+// a finite pool (local/Immich/favourites-only) is exhausted. Swipe-back
+// walks the play stack.
 let artTimer: any = null;
 let artIntervalSec = 8;
 let artPlayStack: string[] = [];
@@ -1231,21 +1234,91 @@ function markArtSeen(item: any) {
   item.seen = true;
   void post("/api/art/seen", { url: item.url });
 }
+function unseenArtCount(): number {
+  return artItems.reduce((n, it) => n + (it.seen ? 0 : 1), 0);
+}
+function randomArtIndex(pred: (it: any) => boolean, fromIdx = artIdx): number {
+  const cands: number[] = [];
+  for (let i = 0; i < artItems.length; i++)
+    if (i !== fromIdx && pred(artItems[i])) cands.push(i);
+  return cands.length ? cands[Math.floor(Math.random() * cands.length)] : -1;
+}
+// Random unseen piece — not the next in list order. Sequential picking made
+// the slideshow walk the same fixed order (and, once everything was seen,
+// bounce between the favourites forever; see showNextArt). Favourites join
+// the candidate pool with a 10-piece cooldown; favourites-only mode is a
+// shuffle-bag over unseen favourites first.
 function pickNextArtIndex(fromIdx = artIdx): number {
   const n = artItems.length;
   if (!n) return -1;
-  const tiers: Array<(it: any) => boolean> = [
-    (it) => !it.seen,
-    (it) => isFavourite(it),
-    () => true,
-  ];
-  for (const ok of tiers) {
-    for (let s = 1; s <= n; s++) {
-      const j = (((fromIdx + s) % n) + n) % n;
-      if (j !== fromIdx && ok(artItems[j])) return j;
-    }
+  const favOnly = serverState?.settings?.art_source === "favourites";
+  let j: number;
+  if (favOnly) {
+    j = randomArtIndex((it) => !it.seen, fromIdx);
+    if (j < 0) j = randomArtIndex((it) => isFavourite(it), fromIdx);
+  } else {
+    // Favourites join the random pool (they may repeat) with a cooldown so
+    // one can't encore within the last 10 pieces shown.
+    const recent = new Set(artPlayStack.slice(-10));
+    j = randomArtIndex(
+      (it) => !it.seen || (isFavourite(it) && !recent.has(it.url)),
+      fromIdx,
+    );
   }
-  return ((fromIdx % n) + n) % n;
+  if (j < 0) j = randomArtIndex(() => true, fromIdx);
+  return j >= 0 ? j : ((fromIdx % n) + n) % n;
+}
+// Top up the in-memory pool with a fresh random batch from the server
+// (online sources are effectively endless; the server filters out anything
+// already in seen-history when fresh=1). Seen online pieces that are not
+// the current piece, a recent play-stack entry or a favourite are pruned,
+// so the pool stays bounded while the supply flows through. Local/Immich
+// pieces are always kept (finite user pools cycle eventually).
+let artReplenishPromise: Promise<boolean> | null = null;
+let artReplenishAt = 0;
+async function replenishArtList(force = false): Promise<boolean> {
+  if (artReplenishPromise) return artReplenishPromise;
+  if (!force && Date.now() - artReplenishAt < 15000) return false;
+  artReplenishPromise = (async () => {
+    artReplenishAt = Date.now();
+    const r = await fetch("/api/artlist?fresh=1");
+    if (!r.ok) throw new Error(`artlist HTTP ${r.status}`);
+    const freshItems = await r.json();
+    if (!Array.isArray(freshItems) || !freshItems.length) return false;
+    const curUrl = currentArtItem()?.url;
+    const byUrl = new Map(artItems.map((it: any) => [it.url, it]));
+    let added = 0;
+    for (const it of freshItems) {
+      const ex = byUrl.get(it.url);
+      if (ex) {
+        ex.seen = it.seen;
+        ex.favourite = it.favourite;
+      } else {
+        artItems.push(it);
+        added++;
+      }
+    }
+    const recent = new Set(artPlayStack.slice(-5));
+    if (curUrl) recent.add(curUrl);
+    artItems = artItems.filter(
+      (it: any) =>
+        !it.seen ||
+        isFavourite(it) ||
+        recent.has(it.url) ||
+        !String(it.url || "").startsWith("/art/proxy"),
+    );
+    const kept = curUrl
+      ? artItems.findIndex((it: any) => it.url === curUrl)
+      : -1;
+    if (kept >= 0) artIdx = kept;
+    updateArtFavUI();
+    return added > 0;
+  })()
+    .catch(() => false)
+    .finally(() => {
+      artReplenishPromise = null;
+    });
+  return artReplenishPromise;
 }
 function showArtAt(idx: number, opts?: { push?: boolean }) {
   if (!artItems.length) return;
@@ -1271,19 +1344,30 @@ function showArtAt(idx: number, opts?: { push?: boolean }) {
       }
     }
     updateArtFavUI();
+    // Running low on unseen pieces? Top up in the background so the next
+    // advance never has to wait on the network.
+    if (unseenArtCount() <= 40) void replenishArtList();
   };
   back.onload = swap;
   setTimeout(swap, 800);
   artFront = !artFront;
   restartArtTimer();
-  // Preload neighbours + the next unseen candidate so swipes feel instant.
-  const preloadIdx = new Set([
-    artIdx + 1,
-    artIdx - 1,
-    pickNextArtIndex(artIdx),
-  ]);
+  // Preload likely next pieces (random unseen picks) plus the previous
+  // play-stack entry for swipe-back, so advances feel instant.
+  const preloadIdx = new Set<number>();
+  const nxt = pickNextArtIndex(artIdx);
+  if (nxt >= 0) preloadIdx.add(nxt);
+  for (let k = 0; k < 2; k++) {
+    const j = randomArtIndex((it) => !it.seen, artIdx);
+    if (j >= 0) preloadIdx.add(j);
+  }
+  const prevUrl = artPlayStack[artPlayStack.length - 2];
+  if (prevUrl) {
+    const p = artItems.findIndex((it: any) => it.url === prevUrl);
+    if (p >= 0) preloadIdx.add(p);
+  }
   for (const j of preloadIdx) {
-    const it = artItems[((j % n) + n) % n];
+    const it = artItems[j];
     if (it && it !== item) {
       const im = new Image();
       im.src = it.url;
@@ -1292,15 +1376,34 @@ function showArtAt(idx: number, opts?: { push?: boolean }) {
 }
 async function showNextArt() {
   if (!artItems.length) return;
-  const exhausted =
-    artItems.length > 1 &&
-    artItems.every((it: any) => it.seen) &&
-    !artItems.some((it: any) => isFavourite(it));
-  if (exhausted) {
-    await post("/api/art/history/reset", {}).catch(() => {});
-    await refreshArtList().catch(() => {});
+  // Low on unseen pieces: fetch a fresh random batch first. This is the
+  // normal path for online/all sources and is what makes the supply
+  // effectively endless — the old code only ever cycled the first batch
+  // it loaded, and when everything in it was seen it either reset history
+  // (same pieces in the same order again) or, if any favourites existed,
+  // bounced between those favourites forever.
+  let replenished = false;
+  if (unseenArtCount() <= 12) replenished = await replenishArtList(true);
+  if (unseenArtCount() > 0) {
+    showArtAt(pickNextArtIndex());
+    return;
   }
-  showArtAt(pickNextArtIndex());
+  const source = serverState?.settings?.art_source || "all";
+  const finitePool = ["local", "immich", "favourites"].includes(source);
+  if (!replenished && !finitePool) {
+    // Fresh fetch failed (e.g. network blip): don't wipe seen-history over
+    // a transient error — fall back to a random favourite/any piece.
+    showArtAt(pickNextArtIndex());
+    return;
+  }
+  // Finite pool exhausted (local files, Immich, favourites-only, or an
+  // online universe fully seen): reset history and start a fresh cycle
+  // in random order.
+  const beforeUrl = currentArtItem()?.url;
+  await post("/api/art/history/reset", {}).catch(() => {});
+  await refreshArtList().catch(() => {});
+  if (artItems.length > 1 && currentArtItem()?.url === beforeUrl)
+    showArtAt(pickNextArtIndex());
 }
 function advanceArt() {
   if (serverMode === "off" || document.hidden) return;
@@ -1357,6 +1460,14 @@ function updateArtFavUI() {
     btn.classList.toggle("on", fav);
     btn.innerHTML = `${iconSvg("heart")}<span>${fav ? "Favourited" : "Favourite"}</span>`;
   }
+  updateArtPoolInfo();
+}
+function updateArtPoolInfo() {
+  const el = $("#setArtPoolInfo");
+  if (!el) return;
+  el.textContent = artItems.length
+    ? `In rotation now: ${artItems.length} pieces (${unseenArtCount()} unseen). Fresh pieces are fetched automatically as the slideshow runs, so online sources keep supplying new pieces instead of cycling a fixed set.`
+    : "No artwork in rotation yet.";
 }
 function showArtFavToast(fav: boolean) {
   const t = $("#artFavToast");
@@ -1407,14 +1518,16 @@ async function refreshArtList(): Promise<boolean> {
   const r = await fetch("/api/artlist");
   if (!r.ok) throw new Error(`artlist HTTP ${r.status}`);
   const items = await r.json();
+  const curUrlBefore = currentArtItem()?.url;
   artItems = Array.isArray(items) ? items : [];
   if (!artItems.length) {
     artIdx = 0;
     updateArtFavUI();
     return false;
   }
-  const curUrl = currentArtItem()?.url;
-  const kept = curUrl ? artItems.findIndex((it: any) => it.url === curUrl) : -1;
+  const kept = curUrlBefore
+    ? artItems.findIndex((it: any) => it.url === curUrlBefore)
+    : -1;
   if (kept >= 0) {
     artIdx = kept;
     updateArtFavUI();

@@ -664,13 +664,14 @@ function saveNotes(): void {
 }
 
 // Seen-art history (persisted beside settings/notes, i.e. on the PVC in the
-// cluster deploy): URLs the panel has actually shown. The client prefers
-// unseen pieces when advancing; favourites stay eligible regardless. The
-// client resets this when the whole pool has been seen (see app.ts).
+// cluster deploy): URLs the panel has actually shown. The client picks
+// random unseen pieces when advancing and tops up with fresh online
+// batches (?fresh=1 excludes these URLs); the client resets this only when
+// a finite pool (local/Immich/favourites) is exhausted (see app.ts).
 const ART_HISTORY_FILE =
   process.env.PORTAL_ART_HISTORY_FILE ||
   nodePath.join(nodePath.dirname(SETTINGS_FILE), "portal-art-history.json");
-const ART_HISTORY_MAX = 5000;
+const ART_HISTORY_MAX = 20000;
 let artHistory: string[] = [];
 try {
   if (existsSync(ART_HISTORY_FILE)) {
@@ -692,6 +693,18 @@ function saveArtHistory(): void {
     logEvent(`art history persistence unavailable: ${e}`);
   }
 }
+// The history file is rewritten wholesale, so coalesce marks: flush at most
+// every few seconds instead of on every displayed piece. A crash between
+// flushes loses at most a couple of seen marks (one piece may repeat once).
+let artHistorySaveTimer: ReturnType<typeof setTimeout> | null = null;
+function saveArtHistorySoon(): void {
+  if (artHistorySaveTimer) return;
+  artHistorySaveTimer = setTimeout(() => {
+    artHistorySaveTimer = null;
+    saveArtHistory();
+  }, 5000);
+  (artHistorySaveTimer as any)?.unref?.();
+}
 function markArtSeen(rawUrl: string): boolean {
   const u = String(rawUrl || "")
     .trim()
@@ -706,7 +719,7 @@ function markArtSeen(rawUrl: string): boolean {
     ))
       artHistorySet.delete(dropped);
   }
-  saveArtHistory();
+  saveArtHistorySoon();
   return true;
 }
 
@@ -1875,6 +1888,7 @@ async function immichItems(force = false): Promise<any[]> {
       .filter((a) => a?.id)
       .map((a) => ({
         url: `/art/immich/${a.id}`,
+        source: "immich",
         label: `immich ${String(a.id).slice(0, 8)}`,
       }));
     immichCache.fetched = now;
@@ -1888,7 +1902,20 @@ async function immichItems(force = false): Promise<any[]> {
 
 // ------------------------------------------------------------- online art sources
 let onlineCache: { at: number; items: any[] } = { at: 0, items: [] };
+let onlineInflight: Promise<any[]> | null = null;
+let proxyCacheWrites = 0;
 const proxyUrl = (src: string) => `/art/proxy?u=${encodeURIComponent(src)}`;
+const randInt = (min: number, max: number) =>
+  Math.floor(Math.random() * (max - min + 1)) + min;
+const randToken = () => randomUUID().replace(/-/g, "").slice(0, 12);
+function sampleRandom<T>(arr: T[], n: number): T[] {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a.slice(0, n);
+}
 async function fetchJson(
   url: string,
   headers: Record<string, string> = {},
@@ -1898,13 +1925,36 @@ async function fetchJson(
     signal: AbortSignal.timeout(12000),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url.slice(0, 80)}`);
-  return res.json();
+  const j = await res.json();
+  // Several APIs report failures as HTTP 200 + an error payload (Wikimedia
+  // CirrusSearch "too busy", rate limits); surface those instead of silently
+  // returning an empty batch.
+  if (j?.error)
+    throw new Error(
+      `API ${j.error.code || "error"}: ${String(j.error.info || "").slice(0, 120)}`,
+    );
+  return j;
 }
-async function onlineArtItems(): Promise<any[]> {
+// Online sources are effectively endless (Wallhaven alone lists ~35k
+// matches for the default query), so instead of caching one fixed batch for
+// an hour and cycling it forever, every fetch draws a NEW random slice:
+// random Picsum list page, random Wikimedia search offset, fresh Wallhaven
+// random seed, random page on the keyed providers. The client merges fresh
+// batches in as its unseen pool runs low (see replenishArtList in app.ts);
+// concurrent callers share one in-flight fetch, and the short soft cache
+// only dedupes bursts.
+async function onlineArtItems(opts?: { fresh?: boolean }): Promise<any[]> {
+  if (onlineInflight) return onlineInflight;
+  onlineInflight = onlineArtItemsInner(opts).finally(() => {
+    onlineInflight = null;
+  });
+  return onlineInflight;
+}
+async function onlineArtItemsInner(opts?: { fresh?: boolean }): Promise<any[]> {
   const cfg = settings.art_online;
   if (!cfg.enabled || !cfg.providers.length) return [];
   const now = Date.now();
-  if (onlineCache.items.length && now - onlineCache.at < 3600_000)
+  if (!opts?.fresh && onlineCache.items.length && now - onlineCache.at < 10000)
     return onlineCache.items;
   const fetchText = async (url: string): Promise<string> => {
     const res = await fetch(url, {
@@ -1917,67 +1967,98 @@ async function onlineArtItems(): Promise<any[]> {
   const jobs: { name: string; p: Promise<any[]> }[] = [];
   const add = (name: string, p: Promise<any[]>) => jobs.push({ name, p });
   if (cfg.providers.includes("picsum")) {
+    // Random page of the 1084-photo Picsum list (landscape, >=1920 wide
+    // originals), served by stable /id/{id}/1920/1080 URLs so seen-history
+    // keys stay valid across batches.
     add(
       "picsum",
-      Promise.resolve(
-        Array.from({ length: 12 }, (_, i) => ({
-          url: proxyUrl(
-            `https://picsum.photos/seed/wallportal-nature-${i + 1}/1920/1080`,
-          ),
-          label: `picsum #${i + 1}`,
-        })),
+      fetchJson(
+        `https://picsum.photos/v2/list?page=${randInt(1, 10)}&limit=100`,
+      ).then((j: any) =>
+        (Array.isArray(j) ? j : [])
+          .filter(
+            (p: any) =>
+              p?.id !== undefined &&
+              (p.width || 0) >= (p.height || 0) &&
+              (p.width || 0) >= 1920,
+          )
+          .map((p: any) => ({
+            url: proxyUrl(`https://picsum.photos/id/${p.id}/1920/1080`),
+            source: "picsum",
+            label: `picsum: ${String(p.author || p.id).slice(0, 60)}`,
+          })),
       ),
     );
   }
   if (cfg.providers.includes("wikimedia")) {
     const q = encodeURIComponent(`${cfg.queries.wikimedia} filetype:bitmap`);
+    const wmFetch = async (): Promise<any[]> => {
+      const j: any = await fetchJson(
+        `https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrsearch=${q}` +
+          `&gsrnamespace=6&gsrlimit=50&gsroffset=${randInt(0, 5000)}` +
+          `&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1920`,
+      );
+      return Object.values<any>(j?.query?.pages || {})
+        .filter((pg) => {
+          const ii = pg.imageinfo?.[0];
+          return (
+            ii?.thumburl &&
+            (ii.width || 0) >= 1600 &&
+            (ii.width || 0) > (ii.height || 0) &&
+            ["image/jpeg", "image/png", "image/webp"].includes(ii.mime || "")
+          );
+        })
+        .map((pg: any) => ({
+          url: proxyUrl(pg.imageinfo[0].thumburl),
+          source: "wikimedia",
+          label: `wikimedia: ${String(pg.title || "")
+            .replace(/^File:/, "")
+            .slice(0, 60)}`,
+        }));
+    };
+    // Commons search intermittently answers "too busy" / 429; one retry
+    // with a fresh offset usually lands, and other providers cover a miss.
     add(
       "wikimedia",
-      fetchJson(
-        `https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrsearch=${q}` +
-          `&gsrnamespace=6&gsrlimit=20&prop=imageinfo&iiprop=url|size&iiurlwidth=1920`,
-      ).then((j: any) =>
-        Object.values<any>(j?.query?.pages || {})
-          .filter(
-            (pg) =>
-              pg.imageinfo?.[0]?.thumburl &&
-              (pg.imageinfo[0].width || 0) >= 1600,
-          )
-          .map((pg: any) => ({
-            url: proxyUrl(pg.imageinfo[0].thumburl),
-            label: `wikimedia: ${String(pg.title || "")
-              .replace(/^File:/, "")
-              .slice(0, 60)}`,
-          })),
-      ),
+      wmFetch().catch(async (e) => {
+        if (!/cirrussearch-too-busy|429/.test(String(e))) throw e;
+        await new Promise((r) => setTimeout(r, 1200));
+        return wmFetch();
+      }),
     );
   }
   if (cfg.providers.includes("wallhaven")) {
     const q = encodeURIComponent(cfg.queries.wallhaven);
-    const seed = new Date().toISOString().slice(0, 10);
-    add(
-      "wallhaven",
-      fetchJson(
-        `https://wallhaven.cc/api/v1/search?q=${q}&categories=100&purity=100&atleast=1920x1080&sorting=random&seed=${seed}&page=1`,
-      ).then((j: any) =>
-        (j.data || []).map((w: any) => ({
-          url: proxyUrl(w.path),
-          label: `wallhaven: ${w.id || ""}`,
-        })),
-      ),
-    );
+    // A fresh random seed per batch re-shuffles the whole matching set
+    // (tens of thousands), so page 1+2 rarely repeats a previous batch.
+    const seed = randToken();
+    for (const page of [1, 2]) {
+      add(
+        "wallhaven",
+        fetchJson(
+          `https://wallhaven.cc/api/v1/search?q=${q}&categories=100&purity=100&atleast=1920x1080&sorting=random&seed=${seed}&page=${page}`,
+        ).then((j: any) =>
+          (j.data || []).map((w: any) => ({
+            url: proxyUrl(w.path),
+            source: "wallhaven",
+            label: `wallhaven: ${w.id || ""}`,
+          })),
+        ),
+      );
+    }
   }
   if (cfg.providers.includes("openverse")) {
     const q = encodeURIComponent(cfg.queries.openverse);
     add(
       "openverse",
       fetchJson(
-        `https://api.openverse.org/v1/images/?q=${q}&page_size=20&fields=id,title,url,width,height`,
+        `https://api.openverse.org/v1/images/?q=${q}&page_size=20&page=${randInt(1, 12)}&fields=id,title,url,width,height`,
       ).then((j: any) =>
         (j.results || [])
           .filter((r: any) => r.url && (r.width || 0) >= 1600)
           .map((r: any) => ({
             url: proxyUrl(r.url),
+            source: "openverse",
             label: `openverse: ${String(r.title || "untitled").slice(0, 60)}`,
           })),
       ),
@@ -1988,13 +2069,14 @@ async function onlineArtItems(): Promise<any[]> {
     add(
       "unsplash",
       fetchJson(
-        `https://api.unsplash.com/search/photos?query=${q}&orientation=landscape&per_page=20&order_by=relevant`,
+        `https://api.unsplash.com/search/photos?query=${q}&orientation=landscape&per_page=20&page=${randInt(1, 20)}&order_by=relevant`,
         { Authorization: `Client-ID ${cfg.api_keys.unsplash}` },
       ).then((j: any) =>
         (j.results || []).map((r: any) => ({
           url: proxyUrl(
             `${r.urls.raw}${r.urls.raw.includes("?") ? "&" : "?"}w=1920&q=80&fit=crop&fm=jpg`,
           ),
+          source: "unsplash",
           label: `unsplash: ${String(r.alt_description || r.description || "nature").slice(0, 60)}`,
         })),
       ),
@@ -2005,12 +2087,13 @@ async function onlineArtItems(): Promise<any[]> {
     add(
       "pexels",
       fetchJson(
-        `https://api.pexels.com/v1/search?query=${q}&orientation=landscape&per_page=20&size=large`,
+        `https://api.pexels.com/v1/search?query=${q}&orientation=landscape&per_page=20&page=${randInt(1, 10)}&size=large`,
         { Authorization: cfg.api_keys.pexels },
       ).then((j: any) =>
         (j.photos || [])
           .map((r: any) => ({
             url: proxyUrl(r.src?.large2x || r.src?.large || ""),
+            source: "pexels",
             label: `pexels: ${String(r.alt || "nature").slice(0, 60)}`,
           }))
           .filter((x: any) => x.url.includes("/art/proxy")),
@@ -2022,11 +2105,12 @@ async function onlineArtItems(): Promise<any[]> {
     add(
       "pixabay",
       fetchJson(
-        `https://pixabay.com/api/?key=${cfg.api_keys.pixabay}&q=${q}&image_type=photo&orientation=horizontal&min_width=1920&per_page=20`,
+        `https://pixabay.com/api/?key=${cfg.api_keys.pixabay}&q=${q}&image_type=photo&orientation=horizontal&min_width=1920&per_page=20&page=${randInt(1, 20)}`,
       ).then((j: any) =>
         (j.hits || [])
           .map((r: any) => ({
             url: proxyUrl(r.largeImageURL || r.webformatURL || ""),
+            source: "pixabay",
             label: `pixabay: ${String(r.tags || "nature").slice(0, 60)}`,
           }))
           .filter((x: any) => x.url.includes("/art/proxy")),
@@ -2037,16 +2121,19 @@ async function onlineArtItems(): Promise<any[]> {
     add(
       "wallpaperaccess",
       fetchText("https://wallpaperaccess.com/nature-art").then((html) =>
-        [
-          ...new Set(
-            html.match(/https:\/\/wallpaperaccess\.com\/full\/\d+\.jpg/g) || [],
-          ),
-        ]
-          .slice(0, 20)
-          .map((u, i) => ({
-            url: proxyUrl(u),
-            label: `wallpaperaccess nature #${i + 1}`,
-          })),
+        sampleRandom(
+          [
+            ...new Set(
+              html.match(/https:\/\/wallpaperaccess\.com\/full\/\d+\.jpg/g) ||
+                [],
+            ),
+          ],
+          20,
+        ).map((u, i) => ({
+          url: proxyUrl(u),
+          source: "wallpaperaccess",
+          label: `wallpaperaccess: nature #${i + 1}`,
+        })),
       ),
     );
   }
@@ -2054,18 +2141,20 @@ async function onlineArtItems(): Promise<any[]> {
     add(
       "wallpaperscom",
       fetchText("https://wallpapers.com/nature").then((html) =>
-        [
-          ...new Set(
-            [...html.matchAll(/\/images\/thumbnail\/([a-z0-9-]+)\.jpg/gi)].map(
-              (m) => m[1],
+        sampleRandom(
+          [
+            ...new Set(
+              [
+                ...html.matchAll(/\/images\/thumbnail\/([a-z0-9-]+)\.jpg/gi),
+              ].map((m) => m[1]),
             ),
-          ),
-        ]
-          .slice(0, 20)
-          .map((slug) => ({
-            url: proxyUrl(`https://wallpapers.com/images/hd/${slug}.jpg`),
-            label: `wallpaperscom: ${slug}`,
-          })),
+          ],
+          20,
+        ).map((slug) => ({
+          url: proxyUrl(`https://wallpapers.com/images/hd/${slug}.jpg`),
+          source: "wallpaperscom",
+          label: `wallpaperscom: ${slug}`,
+        })),
       ),
     );
   }
@@ -2075,16 +2164,23 @@ async function onlineArtItems(): Promise<any[]> {
     if (r.status === "fulfilled") items.push(...r.value);
     else logEvent(`online art (${jobs[i].name}) failed: ${r.reason}`);
   });
-  // Interleave providers so the slideshow mixes sources instead of block>ing by provider.
+  // Dedupe overlapping random slices (same URL from two jobs/pages).
+  const seenUrls = new Set<string>();
+  const deduped = items.filter((it: any) => {
+    if (!it?.url || seenUrls.has(it.url)) return false;
+    seenUrls.add(it.url);
+    return true;
+  });
+  // Interleave providers so the slideshow mixes sources instead of blocking by provider.
   const interleaved: any[] = [];
   const buckets = new Map<string, any[]>();
-  for (const it of items) {
-    const key = String(it.label).split(":")[0];
+  for (const it of deduped) {
+    const key = String(it.source || it.label).split(":")[0];
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key)!.push(it);
   }
   let progressed = true;
-  while (interleaved.length < items.length && progressed) {
+  while (interleaved.length < deduped.length && progressed) {
     progressed = false;
     for (const b of buckets.values()) {
       const n = b.shift();
@@ -3172,7 +3268,7 @@ const server = Bun.serve({
           try {
             for (const f of readdirSync(ART_DIR).sort()) {
               if (/\.(jpe?g|png|webp)$/i.test(f))
-                items.push({ url: `/art/${f}`, label: f });
+                items.push({ url: `/art/${f}`, source: "local", label: f });
             }
           } catch {
             /* no art dir */
@@ -3182,9 +3278,56 @@ const server = Bun.serve({
           items.push(...(await immichItems()));
         if (pool === "all" || pool === "online") {
           try {
-            items.push(...(await onlineArtItems()));
+            const fresh = url.searchParams.get("fresh") === "1";
+            let online = await onlineArtItems({ fresh });
+            // Fresh batches are for topping up the client's unseen pool:
+            // drop anything already in seen-history so a replenish never
+            // re-serves a shown piece. (The client keeps its own copies of
+            // favourites/current pieces from earlier merges.)
+            if (fresh)
+              online = online.filter((it: any) => !artHistorySet.has(it.url));
+            items.push(...online);
           } catch (e) {
             logEvent(`online art failed: ${e}`);
+          }
+        }
+        // Favourited online pieces stay in rotation even when a random
+        // batch didn't draw them (a fixed batch used to include them by
+        // construction). Their stored URL is already a usable proxy URL.
+        if (pool === "all" || pool === "online") {
+          const present = new Set(items.map((it: any) => it.url));
+          for (const favUrl of settings.art_favourites) {
+            if (present.has(favUrl) || !favUrl.startsWith("/art/proxy?u="))
+              continue;
+            let source = "online";
+            let label = "online: favourite";
+            try {
+              const u = new URL(favUrl, "http://wallportal");
+              const host = new URL(u.searchParams.get("u") || "").hostname;
+              source = host.includes("picsum")
+                ? "picsum"
+                : host.includes("wallhaven")
+                  ? "wallhaven"
+                  : host.includes("wikimedia")
+                    ? "wikimedia"
+                    : host.includes("openverse") ||
+                        host.includes("flickr") ||
+                        host.includes("staticflickr")
+                      ? "openverse"
+                      : host.includes("unsplash")
+                        ? "unsplash"
+                        : host.includes("pexels")
+                          ? "pexels"
+                          : host.includes("pixabay")
+                            ? "pixabay"
+                            : host.includes("wallpaperaccess")
+                              ? "wallpaperaccess"
+                              : host.includes("wallpaperscom")
+                                ? "wallpaperscom"
+                                : "online";
+              label = `${source}: favourite`;
+            } catch {}
+            items.push({ url: favUrl, source, label });
           }
         }
         const favSet = new Set(settings.art_favourites);
@@ -3240,6 +3383,29 @@ const server = Bun.serve({
             const { mkdirSync } = await import("node:fs");
             mkdirSync(cacheDir, { recursive: true });
             writeFileSync(cacheFile, buf);
+            // Endless artwork must not grow this cache without bound:
+            // every ~50 writes, drop the oldest files back to 200.
+            if (++proxyCacheWrites % 50 === 0) {
+              const files = readdirSync(cacheDir).filter((f) =>
+                f.endsWith(".jpg"),
+              );
+              if (files.length > 300) {
+                const byAge = files
+                  .map(
+                    (f) =>
+                      [
+                        f,
+                        lstatSync(nodePath.join(cacheDir, f)).mtimeMs,
+                      ] as const,
+                  )
+                  .sort((a, b) => a[1] - b[1]);
+                for (const [f] of byAge.slice(0, files.length - 200)) {
+                  try {
+                    unlinkSync(nodePath.join(cacheDir, f));
+                  } catch {}
+                }
+              }
+            }
           } catch {
             /* cache is best-effort */
           }

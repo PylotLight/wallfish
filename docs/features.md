@@ -16,7 +16,7 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
 
 ## Art & overlays
 
-- ✅ Art slideshow: local files + online/Immich photos only (no generated/placeholder art — an empty pool leaves the dark backdrop), crossfade, optional passe-partout mat. Seen pieces are recorded server-side (`portal-art-history.json` beside settings) and skipped on advance — favourites may repeat, swipe-back walks the session play stack, and Settings → Art has **Reset seen history**; history also auto-resets when the whole non-favourite pool has been seen
+- ✅ Art slideshow: local files + online/Immich photos only (no generated/placeholder art — an empty pool leaves the dark backdrop), crossfade, optional passe-partout mat. Seen pieces are recorded server-side (`portal-art-history.json` beside settings); advance picks a random unseen piece and fresh randomised online batches (random Picsum page / Wikimedia offset / Wallhaven seed) are merged in automatically as the pool runs low, so online sources effectively never repeat — swipe-back walks the session play stack, Settings → Art has **Reset seen history**, and history auto-resets only when a finite pool (local/Immich/favourites) is exhausted
 - ✅ Online art sources (Settings → Online art): Picsum seeds, Wikimedia Commons,
   Wallhaven and Openverse searches — proxied + disk-cached server-side, interleaved
   by provider, configurable queries + Nature-pack preset, art-source filter incl. `online`
