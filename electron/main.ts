@@ -35,6 +35,10 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 const execFileAsync = promisify(execFile);
+// Bun's bundler substitutes __dirname with the build machine's source path.
+const appDir = app.isPackaged
+  ? app.getAppPath()
+  : path.dirname(path.resolve(process.argv[1]));
 const DEFAULT_UPDATE_URL =
   "https://github.com/PylotLight/wallfish/releases/latest/download/manifest.json";
 
@@ -53,7 +57,7 @@ interface ShellConfig {
   autoApplyUpdate: boolean;
 }
 function loadConfig(): ShellConfig {
-  const cfgPath = path.join(__dirname, "config.json");
+  const cfgPath = path.join(appDir, "config.json");
   let cfg: any = {};
   try {
     cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
@@ -71,7 +75,7 @@ function loadConfig(): ShellConfig {
     embeddedServer: process.env.WALL_EMBEDDED_SERVER === "1",
     serverScript:
       process.env.WALL_SERVER_TS ||
-      path.join(__dirname, "..", "portal", "server.ts"),
+      path.join(appDir, "..", "portal", "server.ts"),
     serverBin: process.env.WALL_SERVER_BIN || "",
     updateUrl:
       process.env.WALL_UPDATE_URL || cfg.updateUrl || DEFAULT_UPDATE_URL,
@@ -159,7 +163,7 @@ function startEmbeddedServer(): void {
   const env = {
     ...process.env,
     PORT: port,
-    ART_DIR: process.env.ART_DIR || path.join(__dirname, "..", "art"),
+    ART_DIR: process.env.ART_DIR || path.join(appDir, "..", "art"),
     MQTT_HOST: process.env.MQTT_HOST || "127.0.0.1",
     MQTT_PORT: process.env.MQTT_PORT || "1883",
   };
@@ -235,7 +239,7 @@ function createWindow(): BrowserWindow {
     backgroundColor: "#000000",
     show: true,
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
+      preload: path.join(appDir, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

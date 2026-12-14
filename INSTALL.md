@@ -12,9 +12,9 @@ from [GitHub Releases](https://github.com/PylotLight/wallfish/releases).
 Download its matching `.sha256` file alongside it. For example:
 
 ```bash
-sha256sum -c wallfish-shell-v0.2.8-linux-x64.tar.gz.sha256
-tar -xzf wallfish-shell-v0.2.8-linux-x64.tar.gz
-bash wallfish-shell-v0.2.8-linux-x64/install.sh http://192.168.1.10:8099
+sha256sum -c wallfish-shell-v0.2.9-linux-x64.tar.gz.sha256
+tar -xzf wallfish-shell-v0.2.9-linux-x64.tar.gz
+bash wallfish-shell-v0.2.9-linux-x64/install.sh http://192.168.1.10:8099
 "$HOME/.local/share/wallfish/wallfish"
 ```
 
