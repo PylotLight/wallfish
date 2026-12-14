@@ -238,6 +238,7 @@ body.dimmed .mode { filter: brightness(.45); }
 .kana-grid { display: grid; grid-template-columns: repeat(10, minmax(0,1fr)); gap: 8px; margin-top: 8px; }
 .kana-cell { padding: 10px 2px; text-align: center; border-radius: 12px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); color: #fff; cursor: pointer; font-size: 22px; }
 .mapframe { width: 100%; height: 52vh; border: 0; border-radius: 18px; background: #111; margin-top: 12px; }
+webview.mapframe { display: flex; }
 /* Maps fills the page height; Expand makes it cover the whole stage (and
    tries native fullscreen so it fills the window in a browser too). */
 .page.fill { display: flex; flex-direction: column; height: 100%; }

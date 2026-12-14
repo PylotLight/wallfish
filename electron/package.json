@@ -1,6 +1,6 @@
 {
   "name": "wall-portal-kiosk",
-  "version": "0.2.13",
+  "version": "0.2.14",
   "description": "Minimal Electron shell for the custom wall portal (fullscreen webview, display-power hooks, embedded-server option).",
   "main": "dist-electron/main.js",
   "private": true,

@@ -90,6 +90,77 @@ function loadConfig(): ShellConfig {
 const CFG = loadConfig();
 const SHOT_PREFIX = process.env.WALL_SHOT_PREFIX || "";
 
+// Persistent session shared by the AI-search popups and the embedded Maps
+// webview, so a Google login in one is signed in in the other.
+const AI_PARTITION = "persist:ai-browser";
+// Google sign-in rejects browsers whose User-Agent advertises Electron
+// ("this browser or app may not be secure"). Stripping the Electron token
+// (keeping the real Chromium version) is enough for the normal sign-in flow
+// in a real BrowserWindow/webview guest — no system-browser OAuth detour,
+// which could never transfer Google's session cookies to the panel anyway.
+let chromeUserAgent = "";
+function stripElectronUA(ua: string): string {
+  return ua.replace(/\sElectron\/[\d.]+/g, "").trim();
+}
+function isGoogleHost(u: URL): boolean {
+  return /(^|\.)google\.[a-z]+(\.[a-z]+)?$/i.test(u.hostname);
+}
+function configureGoogleUserAgent(): void {
+  try {
+    chromeUserAgent = stripElectronUA(session.defaultSession.getUserAgent());
+  } catch {}
+  try {
+    // The partition session is what popups/webviews actually use — the
+    // default session header hook would never see their Google requests.
+    session
+      .fromPartition(AI_PARTITION)
+      .webRequest.onBeforeSendHeaders((details, callback) => {
+        try {
+          const u = new URL(details.url);
+          if (isGoogleHost(u) && chromeUserAgent) {
+            details.requestHeaders["User-Agent"] = chromeUserAgent;
+          }
+        } catch {}
+        callback({ requestHeaders: details.requestHeaders });
+      });
+  } catch (e: any) {
+    console.log(`[maps] Google UA setup failed: ${e.message}`);
+  }
+}
+function openExternalWindow(rawUrl: string): void {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return;
+    const popup = new BrowserWindow({
+      width: 1180,
+      height: 820,
+      autoHideMenuBar: true,
+      backgroundColor: "#111111",
+      ...(chromeUserAgent ? { userAgent: chromeUserAgent } : {}),
+      webPreferences: {
+        partition: AI_PARTITION,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    popup.setMenuBarVisibility(false);
+    // Google popups (account chooser) stay in this window; other sites'
+    // window.open targets are denied rather than spawning loose windows.
+    popup.webContents.setWindowOpenHandler(({ url }) => {
+      try {
+        const target = new URL(url);
+        if (isGoogleHost(target))
+          void popup.loadURL(target.toString()).catch(() => {});
+      } catch {}
+      return { action: "deny" };
+    });
+    popup.loadURL(u.toString()).catch(() => {});
+  } catch (e: any) {
+    console.log(`[open-window] refused: ${e.message}`);
+  }
+}
+
 if (process.env.WALL_DISABLE_GPU === "1") app.disableHardwareAcceleration();
 if (process.env.WALL_OZONE)
   app.commandLine.appendSwitch("ozone-platform", process.env.WALL_OZONE);
@@ -251,6 +322,10 @@ function createWindow(): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // Embedded signed-in Google Maps (<webview> guest, Maps page only).
+      // Guests get no portal preload; navigation is fenced to Google hosts
+      // in registerReady's web-contents-created handler below.
+      webviewTag: true,
     },
   });
 
@@ -497,6 +572,34 @@ function createWindow(): BrowserWindow {
 function registerReady(): void {
   app.on("ready", async () => {
     appMenuOff();
+    configureGoogleUserAgent();
+    // Embedded Maps webview guests: Google hosts only (incl. the sign-in
+    // flow on accounts.google.com). Links leaving Google open in a popup
+    // window instead of navigating the embed away.
+    app.on("web-contents-created", (_event, contents) => {
+      if (contents.getType() !== "webview") return;
+      contents.setWindowOpenHandler(({ url }) => {
+        try {
+          const u = new URL(url);
+          if (isGoogleHost(u))
+            void contents.loadURL(u.toString()).catch(() => {});
+          else openExternalWindow(url);
+        } catch {}
+        return { action: "deny" };
+      });
+      contents.on("will-navigate", (event, url) => {
+        try {
+          const u = new URL(url);
+          if (u.protocol === "about:") return;
+          if (!isGoogleHost(u)) {
+            event.preventDefault();
+            openExternalWindow(url);
+          }
+        } catch {
+          event.preventDefault();
+        }
+      });
+    });
     // Voice app: allow microphone (push-to-talk) + notifications, deny the rest.
     try {
       session.defaultSession.setPermissionRequestHandler(
@@ -541,30 +644,12 @@ function registerReady(): void {
         win.loadURL(portalLoadUrl()).catch(() => {});
     });
 
-    // AI-search / signed-in Maps popup: separate window with a persistent
-    // session partition so logins survive (sites refuse to be iframed).
-    ipcMain.on("open-external-window", (_e, url) => {
-      try {
-        const u = new URL(String(url));
-        if (u.protocol !== "https:" && u.protocol !== "http:") return;
-        const popup = new BrowserWindow({
-          width: 1180,
-          height: 820,
-          autoHideMenuBar: true,
-          backgroundColor: "#111111",
-          webPreferences: {
-            partition: "persist:ai-browser",
-            sandbox: true,
-            contextIsolation: true,
-            nodeIntegration: false,
-          },
-        });
-        popup.setMenuBarVisibility(false);
-        popup.loadURL(u.toString()).catch(() => {});
-      } catch (e: any) {
-        console.log(`[open-window] refused: ${e.message}`);
-      }
-    });
+    // AI-search popups (and links out of the Maps webview): separate window
+    // with the persistent session partition so logins survive (sites refuse
+    // to be iframed).
+    ipcMain.on("open-external-window", (_e, url) =>
+      openExternalWindow(String(url || "")),
+    );
 
     ipcMain.on("wall-touch", (_e, source) => {
       if (blanked) {

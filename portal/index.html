@@ -397,7 +397,7 @@
             <button type="button" class="chip-btn" data-mapq="Melbourne CBD">Melbourne CBD</button>
           </div>
           <iframe id="mapsFrame" class="mapframe" title="Map" allowfullscreen src="https://www.google.com/maps?q=Melbourne&output=embed" loading="lazy"></iframe>
-          <p class="set-note">Embed view (no sign-in — Google stamps an “Open in Maps” card on every embed and refuses to be iframed when signed in). <b>Open full Maps</b> launches the real signed-in Google Maps in its own window (persistent login in Electron).</p>
+          <p class="set-note">In the panel app this embeds the real Google Maps — tap <b>Sign in</b> once (top-right of the map) and the login persists, with your saved places and lists. In a plain browser it's the anonymous embed (Google refuses to iframe a signed-in session), so <b>Open full Maps</b> opens a signed-in tab there.</p>
         </section>
 
         <section id="page-app-chat" class="page scroll" hidden>

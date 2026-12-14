@@ -4,6 +4,10 @@ import { contextBridge, ipcRenderer } from "electron";
 
 contextBridge.exposeInMainWorld("kioskAPI", {
   isElectron: true,
+  // Shells before the embedded-Maps change lack webviewTag support; the
+  // portal only swaps the Maps iframe for a <webview> when this is set, so
+  // a portal-first deploy can't blank Maps on an older shell.
+  webview: true,
   platform: process.platform,
   electronVersion: process.versions.electron,
   touch(source?: unknown): void {

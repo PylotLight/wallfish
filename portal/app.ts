@@ -222,6 +222,7 @@ function showPanelView(view: string) {
   if (view === "app-japanese") renderJapanese();
   if (view === "app-chat") loadChat();
   if (view === "app-showflow") void loadShowflow();
+  if (view === "app-maps") initMapView();
   if (view === "status" && serverState) renderStatus(serverState);
 }
 function openPanel(view?: string) {
@@ -2153,12 +2154,59 @@ $("#mapExpandBtn")?.addEventListener("click", () => {
 document.addEventListener("fullscreenchange", () => {
   if (!document.fullscreenElement) setMapExpanded(false);
 });
-// Full signed-in Google Maps in a popup window (Electron persistent-login
-// session; new tab in a browser). The embed above can't be signed in and
-// always carries Google's "Open in Maps" card — this is the proper view.
+// In Electron the iframe is replaced by a <webview> guest loading the full
+// consumer Maps UI (no output=embed) in the persistent-login partition the
+// AI popups use — tap Sign in once and the login (saved places, lists,
+// account menu) persists there. The main process fences the guest to
+// Google hosts and strips the Electron token from its User-Agent so
+// Google's sign-in doesn't refuse it. Plain browsers keep the anonymous
+// iframe embed (Google won't iframe a signed-in session) plus the button.
+function mapsUrl(q: string, embed: boolean): string {
+  const base = `https://www.google.com/maps?q=${encodeURIComponent(q)}`;
+  return embed ? `${base}&output=embed` : base;
+}
+let mapEmbedded = false;
+let mapWebview: any = null;
+// First load is deferred until the Maps page is actually opened, so the
+// panel doesn't pull Google Maps on every start/ art cycle.
+function initMapView() {
+  if (mapEmbedded && mapWebview && !mapWebview.getAttribute("src")) {
+    const q = $("#mapQ")?.value?.trim() || "Melbourne";
+    mapWebview.setAttribute("src", mapsUrl(q, false));
+  }
+}
+function initEmbeddedMaps() {
+  if ((window as any).kioskAPI?.webview !== true) return;
+  const frame = $("#mapsFrame");
+  if (!frame?.parentElement) return;
+  const wv: any = document.createElement("webview");
+  wv.id = "mapsFrame";
+  wv.className = "mapframe";
+  wv.setAttribute("title", "Map");
+  wv.setAttribute("partition", "persist:ai-browser");
+  wv.setAttribute(
+    "useragent",
+    navigator.userAgent.replace(/\sElectron\/[\d.]+/g, "").trim(),
+  );
+  // No src yet: initMapView() sets it on first open of the Maps page.
+  // Older Electron fired new-window on guests instead of the main-process
+  // setWindowOpenHandler; handle either way (main-process handler wins).
+  wv.addEventListener("new-window", (e: any) => {
+    e.preventDefault();
+    try {
+      (window as any).kioskAPI?.openWindow?.(String(e.url || ""));
+    } catch {}
+  });
+  frame.replaceWith(wv);
+  mapEmbedded = true;
+  mapWebview = wv;
+  const openBtn = $("#mapOpenBtn");
+  if (openBtn) openBtn.hidden = true; // embedded view replaces the popup
+}
+initEmbeddedMaps();
 $("#mapOpenBtn")?.addEventListener("click", () => {
   const q = $("#mapQ").value.trim() || "Melbourne";
-  const url = `https://www.google.com/maps?q=${encodeURIComponent(q)}`;
+  const url = mapsUrl(q, false);
   try {
     if ((window as any).kioskAPI?.openWindow)
       (window as any).kioskAPI.openWindow(url);
@@ -2169,8 +2217,7 @@ $("#mapOpenBtn")?.addEventListener("click", () => {
 });
 function searchMaps(q) {
   const frame = $("#mapsFrame");
-  if (frame && q)
-    frame.src = `https://www.google.com/maps?q=${encodeURIComponent(q)}&output=embed`;
+  if (frame && q) frame.src = mapsUrl(q, !mapEmbedded);
 }
 $("#mapSearch")?.addEventListener("click", () =>
   searchMaps($("#mapQ").value.trim()),
