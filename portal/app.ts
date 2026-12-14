@@ -859,9 +859,10 @@ $("#setAccent").addEventListener("change", (e) =>
 $("#setOverlayIdle").addEventListener("change", (e) =>
   postSettings({ overlay_idle_seconds: parseInt(e.target.value, 10) }),
 );
-$("#setArtSource").addEventListener("change", (e) =>
-  postSettings({ art_source: e.target.value }),
-);
+$("#setArtSource").addEventListener("change", async (e) => {
+  await postSettings({ art_source: e.target.value });
+  await refreshArtList().catch(() => {});
+});
 $("#setStudyCount").addEventListener("change", (e) =>
   postSettings({ study_count: parseInt(e.target.value, 10) }),
 );
@@ -1002,6 +1003,20 @@ $("#setNaturePack")?.addEventListener("click", () => {
   $("#setArtSource").value = "online";
   saveArtOnline();
   postSettings({ art_source: "online" });
+  void refreshArtList().catch(() => {});
+});
+$("#setArtHistoryReset")?.addEventListener("click", async () => {
+  const b: any = $("#setArtHistoryReset");
+  if (b) b.disabled = true;
+  await post("/api/art/history/reset", {}).catch(() => {});
+  await refreshArtList().catch(() => {});
+  if (b) {
+    b.textContent = "Seen history cleared ✓";
+    setTimeout(() => {
+      b.textContent = "Reset seen history";
+      b.disabled = false;
+    }, 2000);
+  }
 });
 const saveTv = () =>
   postSettings({
@@ -1200,48 +1215,116 @@ function renderProfile() {
     `Estimates only — brightness, actual panel draw and host idle vary; measure with a plug meter before trusting them.`;
 }
 
-// Art slideshow (interval is server-configured; restarted when it changes)
+// Art slideshow (interval is server-configured; restarted when it changes).
+// Only real source photos are shown (local files / online providers /
+// Immich) — there is no generated placeholder fallback: an empty pool
+// simply leaves the dark art backdrop under the clock/weather. Rotation
+// avoids repeats via the server-persisted seen history (/api/art/seen,
+// annotated as `seen` on /api/artlist): advance/next picks the next unseen
+// piece, then a favourite, and resets history only when the whole
+// non-favourite pool has been seen. Swipe-back walks the play stack.
 let artTimer: any = null;
 let artIntervalSec = 8;
-function showArtAt(idx: number) {
+let artPlayStack: string[] = [];
+function markArtSeen(item: any) {
+  if (!item?.url || item.seen) return;
+  item.seen = true;
+  void post("/api/art/seen", { url: item.url });
+}
+function pickNextArtIndex(fromIdx = artIdx): number {
+  const n = artItems.length;
+  if (!n) return -1;
+  const tiers: Array<(it: any) => boolean> = [
+    (it) => !it.seen,
+    (it) => isFavourite(it),
+    () => true,
+  ];
+  for (const ok of tiers) {
+    for (let s = 1; s <= n; s++) {
+      const j = (((fromIdx + s) % n) + n) % n;
+      if (j !== fromIdx && ok(artItems[j])) return j;
+    }
+  }
+  return ((fromIdx % n) + n) % n;
+}
+function showArtAt(idx: number, opts?: { push?: boolean }) {
   if (!artItems.length) return;
   const n = artItems.length;
   artIdx = ((idx % n) + n) % n;
+  const item = artItems[artIdx];
   const a = $("#artA"),
     b = $("#artB");
   const front = artFront ? a : b,
     back = artFront ? b : a;
-  back.src = artItems[artIdx].url;
+  back.src = item.url;
   let swapped = false;
   const swap = () => {
     if (swapped) return;
     swapped = true;
     back.classList.add("show");
     front.classList.remove("show");
+    markArtSeen(item);
+    if (opts?.push !== false) {
+      if (artPlayStack[artPlayStack.length - 1] !== item.url) {
+        artPlayStack.push(item.url);
+        if (artPlayStack.length > 200) artPlayStack.shift();
+      }
+    }
     updateArtFavUI();
   };
   back.onload = swap;
   setTimeout(swap, 800);
   artFront = !artFront;
   restartArtTimer();
-  // Preload neighbours so sideways swipes feel instant.
-  for (const j of [artIdx + 1, artIdx - 1]) {
+  // Preload neighbours + the next unseen candidate so swipes feel instant.
+  const preloadIdx = new Set([
+    artIdx + 1,
+    artIdx - 1,
+    pickNextArtIndex(artIdx),
+  ]);
+  for (const j of preloadIdx) {
     const it = artItems[((j % n) + n) % n];
-    if (it && it !== artItems[artIdx]) {
+    if (it && it !== item) {
       const im = new Image();
       im.src = it.url;
     }
   }
 }
+async function showNextArt() {
+  if (!artItems.length) return;
+  const exhausted =
+    artItems.length > 1 &&
+    artItems.every((it: any) => it.seen) &&
+    !artItems.some((it: any) => isFavourite(it));
+  if (exhausted) {
+    await post("/api/art/history/reset", {}).catch(() => {});
+    await refreshArtList().catch(() => {});
+  }
+  showArtAt(pickNextArtIndex());
+}
 function advanceArt() {
   if (serverMode === "off" || document.hidden) return;
-  showArtAt(artIdx + 1);
+  void showNextArt();
 }
 function stepArt(dir: number) {
   if (artItems.length < 2) return;
   lastArtTap = null;
   hideOverlay();
-  showArtAt(artIdx + dir);
+  if (dir > 0) {
+    void showNextArt();
+  } else {
+    // Back: walk the play stack (intentional revisiting is allowed).
+    let target = -1;
+    while (artPlayStack.length > 1) {
+      artPlayStack.pop();
+      const url = artPlayStack[artPlayStack.length - 1];
+      target = artItems.findIndex((it: any) => it.url === url);
+      if (target >= 0) break;
+    }
+    showArtAt(target >= 0 ? target : artIdx - 1, { push: false });
+    if (target < 0)
+      artPlayStack = [currentArtItem()?.url].filter(Boolean) as string[];
+  }
   try {
     (window as any).kioskAPI?.touch?.("swipe-art");
   } catch {}
@@ -1320,12 +1403,31 @@ function restartArtTimer() {
   if (artTimer) clearInterval(artTimer);
   artTimer = setInterval(advanceArt, artIntervalSec * 1000);
 }
+async function refreshArtList(): Promise<boolean> {
+  const r = await fetch("/api/artlist");
+  if (!r.ok) throw new Error(`artlist HTTP ${r.status}`);
+  const items = await r.json();
+  artItems = Array.isArray(items) ? items : [];
+  if (!artItems.length) {
+    artIdx = 0;
+    updateArtFavUI();
+    return false;
+  }
+  const curUrl = currentArtItem()?.url;
+  const kept = curUrl ? artItems.findIndex((it: any) => it.url === curUrl) : -1;
+  if (kept >= 0) {
+    artIdx = kept;
+    updateArtFavUI();
+    return true;
+  }
+  artIdx = -1;
+  showArtAt(pickNextArtIndex(-1));
+  return true;
+}
 async function initArt() {
   for (let attempt = 0; attempt < 3 && !artItems.length; attempt++) {
     try {
-      const r = await fetch("/api/artlist");
-      if (!r.ok) throw new Error(`artlist HTTP ${r.status}`);
-      artItems = await r.json();
+      if (await refreshArtList()) break;
     } catch (e) {
       console.warn(
         "[initArt] artlist fetch failed (attempt %d): %o",
@@ -1340,10 +1442,7 @@ async function initArt() {
       if (attempt < 2) await new Promise((r) => setTimeout(r, 1500));
     }
   }
-  if (!artItems.length) artItems = [{ url: "/art/gen/1.svg" }];
-  $("#artA").src = artItems[0].url;
-  $("#artA").classList.add("show");
-  updateArtFavUI();
+  // Empty pool: no placeholder — backdrop stays dark under clock/weather.
   restartArtTimer();
 }
 
@@ -3122,8 +3221,6 @@ async function init() {
   renderProfile();
   renderView();
   applyHashView(); // deep link only (#/settings, #/app-maps…); default = art
-  $("#artA").src = "/art/gen/1.svg";
-  $("#artA").classList.add("show");
   void initArt(); // Online art discovery should not delay the first state poll.
   // Presence is controlled by sensors only when explicitly enabled.
   tick();

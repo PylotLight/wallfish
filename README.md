@@ -47,7 +47,7 @@
 
 - ✅ **Modes & gestures** — server-authoritative `off / art / dashboard`; tap → overlay → main panel (tabbed Controls/Apps/Status/Settings over the art); swipe up = panel, swipe down = notifications, sideways = prev/next artwork, two-finger swipe left/right = Settings/Apps (neighbours preloaded)
 - ✅ **Favourites** — double-tap a piece (or the overlay ♥) to favourite it; persisted server-side, tiny ♥ chip while browsing, and a *Favourites only* art source in Settings
-- ✅ **Artwork** — your photos, generated pieces, Immich, and online sources (Wikimedia, Wallhaven, Openverse, Picsum, WallpaperAccess, Wallpapers.com; Unsplash/Pexels/Pixabay with your API key) — proxied + cached by the server, optional passe-partout mat
+- ✅ **Artwork** — your photos, Immich, and online sources (Wikimedia, Wallhaven, Openverse, Picsum, WallpaperAccess, Wallpapers.com; Unsplash/Pexels/Pixabay with your API key) — proxied + cached by the server, seen-history so pieces don't repeat (favourites exempt), optional passe-partout mat
 - ✅ **Devices** — LIFX LAN protocol implemented in the portal (discovery, poll, power/brightness/temperature); generic MQTT switch/lock/climate tiles and scenes from `portal.json`
 - ✅ **News** — RSS ticker + notification tab; defaults to the Tech pack (Hacker News + Wccftech), fully editable feeds
 - ✅ **Mini-apps** (each gateable in Settings) — Notes with on-screen keyboard, Japanese kana/kanji study, Maps, AI search popup, Telegram/Discord chat, push-to-talk voice

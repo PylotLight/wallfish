@@ -117,7 +117,7 @@ spec:
             - |
               mkdir -p /art
               for i in 1 2 3 4 5 6; do
-                curl -fsSL --max-time 30 -o /art/photo$i.jpg "https://picsum.photos/seed/kiosk$i/1920/1080" || echo "download $i failed (generated art fallback will be used)"
+                curl -fsSL --max-time 30 -o /art/photo$i.jpg "https://picsum.photos/seed/kiosk$i/1920/1080" || echo "download $i failed (online art sources will be used)"
               done
               ls -la /art || true
           volumeMounts:

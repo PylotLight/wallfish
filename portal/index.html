@@ -169,7 +169,6 @@
               <select id="setArtSource">
                 <option value="all">All sources</option>
                 <option value="local">Local files only</option>
-                <option value="generated">Generated only</option>
                 <option value="immich">Immich only</option>
                 <option value="online">Online only</option>
                 <option value="favourites">Favourites only (double-tap art to ♥)</option>
@@ -312,7 +311,9 @@
               <div class="set-inputs">
                 <button type="button" id="setArtOnlineSave">Apply online art</button>
                 <button type="button" id="setNaturePack">Nature pack preset</button>
+                <button type="button" id="setArtHistoryReset">Reset seen history</button>
               </div>
+              <p class="set-note">Pieces you've already seen are skipped when the slideshow advances (favourites may repeat). Resetting the seen history lets everything come round again from the top.</p>
             </div>
             <p class="set-note">In the Electron build these same controls stay in the web UI;
               only display power (blank/unblank) and kiosk lockdown live in the shell.</p>

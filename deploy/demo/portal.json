@@ -6,8 +6,7 @@
     "label": "Melbourne (demo)"
   },
   "art": {
-    "interval_seconds": 15,
-    "generated_count": 6
+    "interval_seconds": 15
   },
   "news": {
     "feeds": [

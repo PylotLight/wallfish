@@ -16,7 +16,7 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
 
 ## Art & overlays
 
-- ✅ Art slideshow: local files + generated SVGs, crossfade, optional passe-partout mat
+- ✅ Art slideshow: local files + online/Immich photos only (no generated/placeholder art — an empty pool leaves the dark backdrop), crossfade, optional passe-partout mat. Seen pieces are recorded server-side (`portal-art-history.json` beside settings) and skipped on advance — favourites may repeat, swipe-back walks the session play stack, and Settings → Art has **Reset seen history**; history also auto-resets when the whole non-favourite pool has been seen
 - ✅ Online art sources (Settings → Online art): Picsum seeds, Wikimedia Commons,
   Wallhaven and Openverse searches — proxied + disk-cached server-side, interleaved
   by provider, configurable queries + Nature-pack preset, art-source filter incl. `online`

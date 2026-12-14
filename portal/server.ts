@@ -2,8 +2,9 @@
  * Wall Portal server — Bun/TypeScript, zero dependencies.
  *
  * Server-authoritative state machine (off/art/dashboard), MQTT publish/subscribe,
- * LIFX LAN adapter, weather/news fetchers, art serving (local + generated +
- * optional Immich proxy). Runs identically via `bun run server.ts`, as a
+ * LIFX LAN adapter, weather/news fetchers, art serving (local files +
+ * online-source proxy + optional Immich proxy; no generated/placeholder
+ * art). Runs identically via `bun run server.ts`, as a
  * JIT-compiled binary (`bun build --compile --bytecode`), or as a canary
  * AOT binary (`bun compile`, machine code, no JIT). Static UI files and
  * portal.json are embedded in compiled builds via file/JSON imports;
@@ -156,7 +157,7 @@ interface PortalConfig {
     timezone: string;
     label: string;
   };
-  art?: { interval_seconds?: number; generated_count?: number };
+  art?: { interval_seconds?: number };
   news?: {
     feeds?: { label: string; url: string }[];
     max_items?: number;
@@ -456,10 +457,11 @@ function mergeSettings(p: any): void {
     "osk_enabled",
   ] as const)
     if (typeof p[k] === "boolean") (settings as any)[k] = p[k];
-  if (
-    ["all", "local", "generated", "immich", "online", "favourites"].includes(
-      p.art_source,
-    )
+  // "generated" placeholder art was removed; saved settings naming it
+  // self-heal to "all" so the pool is never empty-by-surprise.
+  if (p.art_source === "generated") settings.art_source = "all";
+  else if (
+    ["all", "local", "immich", "online", "favourites"].includes(p.art_source)
   )
     settings.art_source = p.art_source;
   if (Array.isArray(p.art_favourites))
@@ -659,6 +661,53 @@ function saveNotes(): void {
   } catch (e) {
     logEvent(`notes persistence unavailable: ${e}`);
   }
+}
+
+// Seen-art history (persisted beside settings/notes, i.e. on the PVC in the
+// cluster deploy): URLs the panel has actually shown. The client prefers
+// unseen pieces when advancing; favourites stay eligible regardless. The
+// client resets this when the whole pool has been seen (see app.ts).
+const ART_HISTORY_FILE =
+  process.env.PORTAL_ART_HISTORY_FILE ||
+  nodePath.join(nodePath.dirname(SETTINGS_FILE), "portal-art-history.json");
+const ART_HISTORY_MAX = 5000;
+let artHistory: string[] = [];
+try {
+  if (existsSync(ART_HISTORY_FILE)) {
+    const j = JSON.parse(readFileSync(ART_HISTORY_FILE, "utf8"));
+    if (Array.isArray(j))
+      artHistory = j
+        .filter((x: any) => typeof x === "string" && x)
+        .slice(-ART_HISTORY_MAX);
+  }
+} catch {
+  artHistory = [];
+}
+let artHistorySet = new Set(artHistory);
+function saveArtHistory(): void {
+  try {
+    writeFileSync(ART_HISTORY_FILE + ".tmp", JSON.stringify(artHistory));
+    renameSync(ART_HISTORY_FILE + ".tmp", ART_HISTORY_FILE);
+  } catch (e) {
+    logEvent(`art history persistence unavailable: ${e}`);
+  }
+}
+function markArtSeen(rawUrl: string): boolean {
+  const u = String(rawUrl || "")
+    .trim()
+    .slice(0, 2048);
+  if (!u || artHistorySet.has(u)) return false;
+  artHistorySet.add(u);
+  artHistory.push(u);
+  if (artHistory.length > ART_HISTORY_MAX) {
+    for (const dropped of artHistory.splice(
+      0,
+      artHistory.length - ART_HISTORY_MAX,
+    ))
+      artHistorySet.delete(dropped);
+  }
+  saveArtHistory();
+  return true;
 }
 
 // TV presence probe (parked feature: off unless configured; see docs/architecture.md).
@@ -1837,60 +1886,6 @@ async function immichItems(force = false): Promise<any[]> {
   }
 }
 
-// ---------------------------------------------------------------- generated art
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-function genSvg(seed: number): string {
-  const rng = mulberry32(seed * 7919 + 13);
-  const ri = (lo: number, hi: number) => Math.floor(rng() * (hi - lo + 1)) + lo;
-  const pick = <T>(arr: T[]): T => arr[Math.floor(rng() * arr.length)];
-  const palettes: [string, string, string][] = [
-    ["#0f2027", "#2c5364", "#ffd89b"],
-    ["#41295a", "#2f0743", "#f7971e"],
-    ["#134e5e", "#71b280", "#f1f2b5"],
-    ["#232526", "#414345", "#e0e7ff"],
-    ["#3a1c71", "#d76d77", "#ffaf7b"],
-    ["#0ba360", "#3cba92", "#eaffea"],
-    ["#7f7fd5", "#86a8e7", "#91eae4"],
-    ["#141e30", "#243b55", "#f6d365"],
-  ];
-  const [a, b, accent] = palettes[seed % palettes.length];
-  const shapes: string[] = [];
-  for (let i = 0; i < 7; i++) {
-    const cx = ri(100, 1820),
-      cy = ri(80, 1000),
-      r = ri(40, 320);
-    const color = pick([accent, "#ffffff", a, b]);
-    const op = (0.15 + rng() * 0.7).toFixed(2);
-    shapes.push(
-      rng() < 0.55
-        ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${color}" opacity="${op}"/>`
-        : `<rect x="${cx - r}" y="${cy - Math.floor(r / 2)}" width="${2 * r}" height="${r}" rx="18" fill="${color}" opacity="${op}"/>`,
-    );
-  }
-  const y0 = ri(550, 800);
-  shapes.push(
-    `<path d="M0 ${y0} Q 480 ${y0 - 260} 960 ${y0} T 1920 ${y0 - 120} V1080 H0 Z" fill="${a}" opacity="0.55"/>`,
-  );
-  shapes.push(
-    `<path d="M0 ${y0 + 180} Q 640 ${y0 - 60} 1280 ${y0 + 140} T 1920 ${y0 + 40} V1080 H0 Z" fill="#000000" opacity="0.35"/>`,
-  );
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">` +
-    `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs>` +
-    `<rect width="1920" height="1080" fill="url(#g)"/>${shapes.join("")}` +
-    `<text x="48" y="1032" font-family="sans-serif" font-size="30" fill="#ffffff" opacity="0.75">generated art #${seed} · portal sample</text></svg>`
-  );
-}
-
 // ------------------------------------------------------------- online art sources
 let onlineCache: { at: number; items: any[] } = { at: 0, items: [] };
 const proxyUrl = (src: string) => `/art/proxy?u=${encodeURIComponent(src)}`;
@@ -2773,6 +2768,17 @@ async function handlePost(path: string, req: Request): Promise<Response> {
       favourite: on,
       favourites: settings.art_favourites,
     });
+  } else if (path === "/api/art/seen") {
+    // Client reports each piece it actually displays; the artlist annotates
+    // `seen` from this so rotation avoids repeats (favourites exempt).
+    const added = markArtSeen(String(data.url || ""));
+    return jsonRes({ ok: true, added, seen_count: artHistory.length });
+  } else if (path === "/api/art/history/reset") {
+    artHistory = [];
+    artHistorySet.clear();
+    saveArtHistory();
+    logEvent("art seen-history cleared");
+    return jsonRes({ ok: true, seen_count: 0 });
   } else if (path === "/api/art-interval") {
     const secs = parseInt(String(data.seconds ?? ""), 10);
     if (!Number.isNaN(secs)) {
@@ -3156,7 +3162,10 @@ const server = Bun.serve({
 
       if (req.method === "GET" && p === "/api/artlist") {
         const items: any[] = [];
-        const source = settings.art_source || "all";
+        const source =
+          settings.art_source === "generated"
+            ? "all"
+            : settings.art_source || "all";
         // "favourites" draws from the whole pool, then filters to ♥ pieces.
         const pool = source === "favourites" ? "all" : source;
         if (pool === "all" || pool === "local") {
@@ -3178,15 +3187,11 @@ const server = Bun.serve({
             logEvent(`online art failed: ${e}`);
           }
         }
-        if (pool === "all" || pool === "generated") {
-          const genCount = Number((CONFIG.art || {}).generated_count || 6);
-          for (let n = 1; n <= genCount; n++)
-            items.push({ url: `/art/gen/${n}.svg`, label: `generated-${n}` });
-        }
         const favSet = new Set(settings.art_favourites);
         const annotated = items.map((it) => ({
           ...it,
           favourite: favSet.has(it.url),
+          seen: artHistorySet.has(it.url),
         }));
         return jsonRes(
           source === "favourites"
@@ -3247,17 +3252,6 @@ const server = Bun.serve({
         } catch (e) {
           return new Response(`proxy fetch failed: ${e}`, { status: 502 });
         }
-      }
-
-      if (req.method === "GET" && p.startsWith("/art/gen/")) {
-        let seed = parseInt((p.split("/").pop() || "").split(".")[0], 10);
-        if (Number.isNaN(seed)) seed = 1;
-        return new Response(genSvg(seed), {
-          headers: {
-            "Content-Type": "image/svg+xml",
-            "Cache-Control": "no-store",
-          },
-        });
       }
 
       if (req.method === "GET" && p.startsWith("/art/immich/")) {
