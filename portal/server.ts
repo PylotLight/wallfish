@@ -24,7 +24,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
@@ -209,6 +209,10 @@ const DEMO_POST_ALLOW = new Set([
   "/api/thermostat",
   "/api/scene",
   "/api/art/favourite",
+  "/api/auth/login",
+  "/api/auth/logout",
+  "/api/shell/info",
+  "/api/shell-update/result",
 ]);
 
 const events: string[] = [];
@@ -326,6 +330,7 @@ interface Settings {
     dim_pct: number;
   };
   update: { manifest_url: string };
+  remote_password: string;
   art_online: {
     enabled: boolean;
     providers: string[];
@@ -407,6 +412,7 @@ const settings: Settings = {
   },
   tv: { enabled: false, ip: "", mac: "", port: 8001, dim_pct: 35 },
   update: { manifest_url: DEFAULT_MANIFEST_URL },
+  remote_password: "",
   art_online: {
     enabled: true,
     providers: ["picsum", "wikimedia", "wallhaven"],
@@ -559,6 +565,10 @@ function mergeSettings(p: any): void {
   }
   if (p.update && typeof p.update.manifest_url === "string")
     settings.update.manifest_url = p.update.manifest_url.trim();
+  // Remote-console password: non-empty sets it, empty (from the Settings
+  // field's change event) clears it. Env WALL_REMOTE_PASSWORD overrides.
+  if (typeof p.remote_password === "string")
+    settings.remote_password = p.remote_password.trim().slice(0, 200);
   if (typeof p.mqtt_host === "string" && p.mqtt_host.trim())
     settings.mqtt_host = p.mqtt_host.trim().slice(0, 64);
   if (p.mqtt_port !== undefined)
@@ -615,6 +625,8 @@ function saveSettings(): void {
 function publicSettings(): any {
   return {
     ...settings,
+    remote_password: "",
+    remote_password_configured: Boolean(remotePassword()),
     art_online: {
       ...settings.art_online,
       api_keys: { unsplash: "", pexels: "", pixabay: "" },
@@ -722,6 +734,69 @@ function markArtSeen(rawUrl: string): boolean {
   saveArtHistorySoon();
   return true;
 }
+
+// ------------------------------------------------------- remote console auth
+// The panel itself stays LAN-trusted (it has no login UI and loads over the
+// LAN like before). A password — Settings → System, or the env override —
+// gates the phone/laptop remote console (?remote=1) and its privileged
+// actions (shell update commands, art top-up): login sets an HttpOnly
+// cookie whose token is kept in memory until logout/restart.
+const remoteTokens = new Set<string>();
+function remotePassword(): string {
+  return process.env.WALL_REMOTE_PASSWORD?.trim() || settings.remote_password;
+}
+function passwordMatches(given: string): boolean {
+  const expected = remotePassword();
+  if (!expected) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+function remoteCookieToken(req: Request): string {
+  const cookie = req.headers.get("cookie") || "";
+  const m = cookie.match(/(?:^|;\s*)wall_remote=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : "";
+}
+function remoteAuthed(req: Request): boolean {
+  if (!remotePassword()) return true; // unset password = LAN-trusted mode
+  const t = remoteCookieToken(req);
+  return Boolean(t && remoteTokens.has(t));
+}
+function remoteGate(req: Request): Response | null {
+  if (remoteAuthed(req)) return null;
+  return new Response(
+    JSON.stringify({ ok: false, error: "remote login required" }),
+    {
+      status: 401,
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+      },
+    },
+  );
+}
+// Panel-app (Electron shell) status/commands, bridged through the portal so
+// the remote console can check/apply shell updates without touching the
+// panel: the shell reports its version + check results here, and remote
+// check/apply requests appear as timestamps the panel renderer acts on when
+// it next polls (see maybeHandleShellCommands in app.ts).
+const shellUpdateState: {
+  reported_version: string;
+  reported_at: number;
+  check_requested_at: number;
+  apply_requested_at: number;
+  last_result: string;
+  last_version: string;
+  last_checked_at: number;
+} = {
+  reported_version: "",
+  reported_at: 0,
+  check_requested_at: 0,
+  apply_requested_at: 0,
+  last_result: "",
+  last_version: "",
+  last_checked_at: 0,
+};
 
 // TV presence probe (parked feature: off unless configured; see docs/architecture.md).
 let tvOn: boolean | null = null;
@@ -1901,7 +1976,6 @@ async function immichItems(force = false): Promise<any[]> {
 }
 
 // ------------------------------------------------------------- online art sources
-let onlineCache: { at: number; items: any[] } = { at: 0, items: [] };
 let onlineInflight: Promise<any[]> | null = null;
 let proxyCacheWrites = 0;
 const proxyUrl = (src: string) => `/art/proxy?u=${encodeURIComponent(src)}`;
@@ -1938,24 +2012,20 @@ async function fetchJson(
 // Online sources are effectively endless (Wallhaven alone lists ~35k
 // matches for the default query), so instead of caching one fixed batch for
 // an hour and cycling it forever, every fetch draws a NEW random slice:
-// random Picsum list page, random Wikimedia search offset, fresh Wallhaven
-// random seed, random page on the keyed providers. The client merges fresh
-// batches in as its unseen pool runs low (see replenishArtList in app.ts);
-// concurrent callers share one in-flight fetch, and the short soft cache
-// only dedupes bursts.
-async function onlineArtItems(opts?: { fresh?: boolean }): Promise<any[]> {
+// random Picsum list pages, random Wikimedia search offset, fresh Wallhaven
+// random seed, random page on the keyed providers. Slices accumulate in the
+// art reservoir below (see topUpArtReservoir); concurrent callers share one
+// in-flight fetch.
+async function fetchOnlineBatch(): Promise<any[]> {
   if (onlineInflight) return onlineInflight;
-  onlineInflight = onlineArtItemsInner(opts).finally(() => {
+  onlineInflight = onlineArtItemsInner().finally(() => {
     onlineInflight = null;
   });
   return onlineInflight;
 }
-async function onlineArtItemsInner(opts?: { fresh?: boolean }): Promise<any[]> {
+async function onlineArtItemsInner(): Promise<any[]> {
   const cfg = settings.art_online;
   if (!cfg.enabled || !cfg.providers.length) return [];
-  const now = Date.now();
-  if (!opts?.fresh && onlineCache.items.length && now - onlineCache.at < 10000)
-    return onlineCache.items;
   const fetchText = async (url: string): Promise<string> => {
     const res = await fetch(url, {
       headers: { "User-Agent": "Mozilla/5.0 wallportal/1.0" },
@@ -1970,25 +2040,27 @@ async function onlineArtItemsInner(opts?: { fresh?: boolean }): Promise<any[]> {
     // Random page of the 1084-photo Picsum list (landscape, >=1920 wide
     // originals), served by stable /id/{id}/1920/1080 URLs so seen-history
     // keys stay valid across batches.
-    add(
-      "picsum",
-      fetchJson(
-        `https://picsum.photos/v2/list?page=${randInt(1, 10)}&limit=100`,
-      ).then((j: any) =>
-        (Array.isArray(j) ? j : [])
-          .filter(
-            (p: any) =>
-              p?.id !== undefined &&
-              (p.width || 0) >= (p.height || 0) &&
-              (p.width || 0) >= 1920,
-          )
-          .map((p: any) => ({
-            url: proxyUrl(`https://picsum.photos/id/${p.id}/1920/1080`),
-            source: "picsum",
-            label: `picsum: ${String(p.author || p.id).slice(0, 60)}`,
-          })),
-      ),
-    );
+    for (const _page of [1, 2]) {
+      add(
+        "picsum",
+        fetchJson(
+          `https://picsum.photos/v2/list?page=${randInt(1, 10)}&limit=100`,
+        ).then((j: any) =>
+          (Array.isArray(j) ? j : [])
+            .filter(
+              (p: any) =>
+                p?.id !== undefined &&
+                (p.width || 0) >= (p.height || 0) &&
+                (p.width || 0) >= 1920,
+            )
+            .map((p: any) => ({
+              url: proxyUrl(`https://picsum.photos/id/${p.id}/1920/1080`),
+              source: "picsum",
+              label: `picsum: ${String(p.author || p.id).slice(0, 60)}`,
+            })),
+        ),
+      );
+    }
   }
   if (cfg.providers.includes("wikimedia")) {
     const q = encodeURIComponent(`${cfg.queries.wikimedia} filetype:bitmap`);
@@ -2032,7 +2104,7 @@ async function onlineArtItemsInner(opts?: { fresh?: boolean }): Promise<any[]> {
     // A fresh random seed per batch re-shuffles the whole matching set
     // (tens of thousands), so page 1+2 rarely repeats a previous batch.
     const seed = randToken();
-    for (const page of [1, 2]) {
+    for (const page of [1, 2, 3]) {
       add(
         "wallhaven",
         fetchJson(
@@ -2128,7 +2200,7 @@ async function onlineArtItemsInner(opts?: { fresh?: boolean }): Promise<any[]> {
                 [],
             ),
           ],
-          20,
+          40,
         ).map((u, i) => ({
           url: proxyUrl(u),
           source: "wallpaperaccess",
@@ -2149,7 +2221,7 @@ async function onlineArtItemsInner(opts?: { fresh?: boolean }): Promise<any[]> {
               ].map((m) => m[1]),
             ),
           ],
-          20,
+          60,
         ).map((slug) => ({
           url: proxyUrl(`https://wallpapers.com/images/hd/${slug}.jpg`),
           source: "wallpaperscom",
@@ -2190,9 +2262,119 @@ async function onlineArtItemsInner(opts?: { fresh?: boolean }): Promise<any[]> {
       }
     }
   }
-  onlineCache = { at: now, items: interleaved };
-  logEvent(`online art: ${interleaved.length} items cached`);
+  logEvent(`online art batch: ${interleaved.length} items`);
   return interleaved;
+}
+
+// ------------------------------------------------------- art reservoir
+// Online artwork accumulates here: batches of fresh random slices are
+// merged into a persisted reservoir (beside settings/history, i.e. on the
+// PVC), and a background loop keeps it topped up to RESERVOIR_TARGET unseen
+// pieces. /api/artlist serves reservoir pieces + local/Immich, so the panel
+// draws from thousands of pieces and repeats essentially never happen
+// (seen pieces are pruned from the reservoir; seen-history stops them
+// being re-drawn). First fill is async: artlist awaits only a minimum,
+// the background loop continues to target afterwards.
+const ART_RESERVOIR_FILE =
+  process.env.PORTAL_ART_RESERVOIR_FILE ||
+  nodePath.join(nodePath.dirname(SETTINGS_FILE), "portal-art-reservoir.json");
+const RESERVOIR_MAX = 6000;
+const RESERVOIR_TARGET_UNSEEN = 3000;
+const RESERVOIR_MIN_UNSEEN = 600;
+let artReservoir: any[] = [];
+try {
+  if (existsSync(ART_RESERVOIR_FILE)) {
+    const j = JSON.parse(readFileSync(ART_RESERVOIR_FILE, "utf8"));
+    if (Array.isArray(j))
+      artReservoir = j
+        .filter(
+          (x: any) =>
+            x &&
+            typeof x.url === "string" &&
+            x.url.startsWith("/art/proxy?u=") &&
+            typeof x.source === "string",
+        )
+        .map((x: any) => ({
+          url: x.url,
+          source: x.source,
+          label: String(x.label || x.source),
+        }))
+        .slice(-RESERVOIR_MAX);
+  }
+} catch {
+  artReservoir = [];
+}
+const artReservoirUrls = new Set(artReservoir.map((it: any) => it.url));
+function saveArtReservoir(): void {
+  try {
+    writeFileSync(ART_RESERVOIR_FILE + ".tmp", JSON.stringify(artReservoir));
+    renameSync(ART_RESERVOIR_FILE + ".tmp", ART_RESERVOIR_FILE);
+  } catch (e) {
+    logEvent(`art reservoir persistence unavailable: ${e}`);
+  }
+}
+function reservoirUnseenCount(): number {
+  let n = 0;
+  for (const it of artReservoir) if (!artHistorySet.has(it.url)) n++;
+  return n;
+}
+function reservoirItems(): any[] {
+  const cfg = settings.art_online;
+  if (!cfg.enabled) return [];
+  const favSet = new Set(settings.art_favourites);
+  return artReservoir.filter(
+    (it: any) =>
+      cfg.providers.includes(it.source) &&
+      (!artHistorySet.has(it.url) || favSet.has(it.url)),
+  );
+}
+let reservoirTopupInflight: Promise<number> | null = null;
+async function topUpArtReservoir(
+  minUnseen = RESERVOIR_TARGET_UNSEEN,
+  maxBatches = 3,
+): Promise<number> {
+  if (reservoirTopupInflight) return reservoirTopupInflight;
+  reservoirTopupInflight = (async () => {
+    const favSet = new Set(settings.art_favourites);
+    let batches = 0;
+    while (reservoirUnseenCount() < minUnseen && batches < maxBatches) {
+      const batch = await fetchOnlineBatch();
+      batches++;
+      let added = 0;
+      for (const it of batch) {
+        if (
+          it?.url &&
+          !artHistorySet.has(it.url) &&
+          !artReservoirUrls.has(it.url)
+        ) {
+          artReservoir.push({
+            url: it.url,
+            source: it.source,
+            label: it.label,
+          });
+          artReservoirUrls.add(it.url);
+          added++;
+        }
+      }
+      // Prune seen pieces (favourites stay) and cap size, keeping newest.
+      artReservoir = artReservoir.filter(
+        (it: any) => !artHistorySet.has(it.url) || favSet.has(it.url),
+      );
+      if (artReservoir.length > RESERVOIR_MAX)
+        artReservoir = artReservoir.slice(-RESERVOIR_MAX);
+      artReservoirUrls.clear();
+      for (const it of artReservoir) artReservoirUrls.add(it.url);
+      if (added || batches === 1) saveArtReservoir();
+      logEvent(
+        `art reservoir: ${reservoirUnseenCount()} unseen (${artReservoir.length} stored, +${added} from batch ${batches})`,
+      );
+      if (!batch.length) break;
+    }
+    return reservoirUnseenCount();
+  })().finally(() => {
+    reservoirTopupInflight = null;
+  });
+  return reservoirTopupInflight;
 }
 function isPrivateHost(host: string): boolean {
   const h = host.toLowerCase().replace(/^\[|\]$/g, "");
@@ -2256,6 +2438,12 @@ function publicState(): any {
     tv_on: tvOn,
     display_brightness_pct: displayBrightness(),
     update: updateState,
+    shell_update: shellUpdateState,
+    art_reservoir: {
+      unseen: reservoirUnseenCount(),
+      total: artReservoir.length,
+      target: RESERVOIR_TARGET_UNSEEN,
+    },
     version: VERSION,
     uptime_seconds: Math.floor(Date.now() / 1000) - START,
   };
@@ -2904,6 +3092,8 @@ async function handlePost(path: string, req: Request): Promise<Response> {
     );
     if (patch.news_feeds) void fetchNews();
     if (patch.weather_location) void fetchWeather();
+    if (patch.art_online)
+      void topUpArtReservoir(RESERVOIR_TARGET_UNSEEN, 2).catch(() => {});
     if (patch.tv) void tvProbeTick();
     if (settings.mqtt_host !== mqttHost || settings.mqtt_port !== mqttPort) {
       mqttHost = settings.mqtt_host;
@@ -3132,6 +3322,82 @@ async function handlePost(path: string, req: Request): Promise<Response> {
     }
   } else if (path === "/api/voice/chat") {
     return jsonRes(await voiceChat(String(data.text || "")));
+  } else if (path === "/api/auth/login") {
+    if (!remotePassword()) return jsonRes({ ok: true, required: false });
+    if (!passwordMatches(String(data.password || "")))
+      return new Response(
+        JSON.stringify({ ok: false, error: "wrong password" }),
+        {
+          status: 401,
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store",
+          },
+        },
+      );
+    const token = randomUUID() + randomUUID();
+    remoteTokens.add(token);
+    return new Response(JSON.stringify({ ok: true, required: true }), {
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        "Set-Cookie": `wall_remote=${token}; HttpOnly; Path=/; Max-Age=2592000; SameSite=Lax`,
+      },
+    });
+  } else if (path === "/api/auth/logout") {
+    const t = remoteCookieToken(req);
+    if (t) remoteTokens.delete(t);
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        "Set-Cookie": "wall_remote=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax",
+      },
+    });
+  } else if (path === "/api/shell/info") {
+    // Panel renderer reports its shell version here (Electron only).
+    const v = String(data.version || "")
+      .trim()
+      .slice(0, 32);
+    if (v && v !== "dev") {
+      shellUpdateState.reported_version = v;
+      shellUpdateState.reported_at = Math.floor(Date.now() / 1000);
+    }
+    return jsonRes({ ok: true });
+  } else if (path === "/api/shell-update/result") {
+    shellUpdateState.last_result = String(data.result || "").slice(0, 64);
+    shellUpdateState.last_version = String(data.version || "").slice(0, 32);
+    shellUpdateState.last_checked_at = Math.floor(Date.now() / 1000);
+    if (shellUpdateState.last_result)
+      logEvent(
+        `shell update check (from panel): ${shellUpdateState.last_result}${shellUpdateState.last_version ? " v" + shellUpdateState.last_version : ""}`,
+      );
+    return jsonRes({ ok: true });
+  } else if (path === "/api/remote/shell-update/check") {
+    const gate = remoteGate(req);
+    if (gate) return gate;
+    shellUpdateState.check_requested_at = Math.floor(Date.now() / 1000);
+    state.version++;
+    logEvent("shell update check requested (remote console)");
+    return jsonRes({ ok: true, shell_update: shellUpdateState });
+  } else if (path === "/api/remote/shell-update/apply") {
+    const gate = remoteGate(req);
+    if (gate) return gate;
+    shellUpdateState.apply_requested_at = Math.floor(Date.now() / 1000);
+    state.version++;
+    logEvent("shell update apply requested (remote console)");
+    return jsonRes({ ok: true, shell_update: shellUpdateState });
+  } else if (path === "/api/art/top-up") {
+    const gate = remoteGate(req);
+    if (gate) return gate;
+    const unseen = await topUpArtReservoir(RESERVOIR_MIN_UNSEEN, 4);
+    void topUpArtReservoir(RESERVOIR_TARGET_UNSEEN, 2);
+    return jsonRes({
+      ok: true,
+      unseen,
+      total: artReservoir.length,
+      target: RESERVOIR_TARGET_UNSEEN,
+    });
   } else if (path === "/api/mode") {
     if (["art", "dashboard", "off"].includes(data.mode)) {
       state.manual_off = data.mode === "off";
@@ -3171,6 +3437,11 @@ const server = Bun.serve({
         return await handlePost(p, req);
       if (req.method === "GET" && p === "/api/state")
         return jsonRes(publicState());
+      if (req.method === "GET" && p === "/api/auth/status")
+        return jsonRes({
+          required: Boolean(remotePassword()),
+          authed: remoteAuthed(req),
+        });
       if (req.method === "GET" && p === "/api/display")
         return jsonRes({
           mode: state.mode,
@@ -3279,14 +3550,16 @@ const server = Bun.serve({
         if (pool === "all" || pool === "online") {
           try {
             const fresh = url.searchParams.get("fresh") === "1";
-            let online = await onlineArtItems({ fresh });
-            // Fresh batches are for topping up the client's unseen pool:
-            // drop anything already in seen-history so a replenish never
-            // re-serves a shown piece. (The client keeps its own copies of
-            // favourites/current pieces from earlier merges.)
-            if (fresh)
-              online = online.filter((it: any) => !artHistorySet.has(it.url));
-            items.push(...online);
+            // Serve from the reservoir (thousands of unseen pieces). On a
+            // low reservoir, await a minimum fill so first load isn't
+            // empty; the background loop keeps topping up to target.
+            if (fresh || reservoirUnseenCount() < RESERVOIR_MIN_UNSEEN)
+              await topUpArtReservoir(RESERVOIR_MIN_UNSEEN, 4);
+            else
+              void topUpArtReservoir(RESERVOIR_TARGET_UNSEEN, 2).catch(
+                () => {},
+              );
+            items.push(...reservoirItems());
           } catch (e) {
             logEvent(`online art failed: ${e}`);
           }
@@ -3495,4 +3768,13 @@ void checkForUpdate();
 setInterval(() => {
   void checkForUpdate();
 }, 6 * 3600_000);
+// Keep the art reservoir topped up to thousands of unseen pieces: an
+// initial fill shortly after boot, then a check every minute (each top-up
+// draws only the random batches still needed).
+setTimeout(() => {
+  void topUpArtReservoir(RESERVOIR_TARGET_UNSEEN, 3).catch(() => {});
+}, 1500);
+setInterval(() => {
+  void topUpArtReservoir(RESERVOIR_TARGET_UNSEEN, 2).catch(() => {});
+}, 60_000);
 setTimeout(() => publishAllState("boot"), 500);

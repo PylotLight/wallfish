@@ -126,6 +126,37 @@ body.panel-only main { padding: 0; }
 body.panel-only #screenWrap { width: 100vw; height: 100dvh; }
 body.panel-only #stage { height: 100%; aspect-ratio: auto !important; border: none; border-radius: 0; padding: 0; box-shadow: none; }
 body.panel-only .mode { min-height: 0; border-radius: 0; }
+
+/* ---------- remote console (?remote=1, phone/laptop) ---------- */
+body.remote-mode header, body.remote-mode #harness, body.remote-mode #screenWrap { display: none !important; }
+body.remote-mode main { padding: 0; }
+#remoteMode { width: min(720px, 100vw); margin: 0 auto; padding: 18px 14px 40px; display: flex; flex-direction: column; gap: 14px; }
+#remoteMode[hidden] { display: none; }
+.remote-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; flex-wrap: wrap; padding: 0 2px; }
+.remote-head h1 { margin: 0 0 4px; font-size: 1.35rem; }
+.remote-head p { margin: 0; }
+.remote-head-actions { display: flex; gap: 8px; }
+.remote-head-actions button, .remote-row button { min-height: 44px; padding: 9px 16px; }
+.remote-card { background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.16); border-radius: 18px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.remote-card h2 { margin: 0; font-size: 1.05rem; }
+.remote-card h1 { margin: 0; font-size: 1.4rem; }
+.remote-card p { margin: 0; }
+.remote-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.remote-row button.active { background: color-mix(in srgb, var(--accent, #7ee2a8) 35%, transparent); border-color: var(--accent, #7ee2a8); color: #fff; }
+.remote-primary { background: color-mix(in srgb, var(--accent, #7ee2a8) 35%, transparent); border-color: var(--accent, #7ee2a8); color: #fff; min-height: 48px; padding: 10px 22px; font-weight: 650; }
+.remote-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 520px) { .remote-grid { grid-template-columns: 1fr; } }
+.remote-field { display: flex; flex-direction: column; gap: 6px; font-size: .92rem; }
+.remote-field select, .remote-field .txt-input { min-height: 44px; width: 100%; background: rgba(255,255,255,.08); color: #ececf0; border: 1px solid rgba(255,255,255,.22); border-radius: 10px; padding: 8px 10px; font: inherit; }
+.remote-login form { display: flex; flex-direction: column; gap: 12px; align-items: stretch; }
+.remote-error { color: #ff9c9c; min-height: 1.2em; }
+.remote-note { font-size: .88rem; }
+.remote-devices { display: flex; flex-direction: column; gap: 8px; }
+.remote-device { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 52px; padding: 10px 14px; border-radius: 12px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.12); color: inherit; text-align: left; width: 100%; }
+.remote-device .rd-state { color: #9a9aa2; font-size: .9rem; text-align: right; }
+.remote-device.on { border-color: color-mix(in srgb, var(--accent, #7ee2a8) 60%, transparent); }
+.remote-device.static { cursor: default; }
+.remote-update-row { display: flex; justify-content: space-between; gap: 12px; font-weight: 600; }
 .tile-name { font-weight: 650; }
 .tile-state { color: rgba(255,255,255,.72); font-size: .78em; }
 .tile.on { background: linear-gradient(160deg, color-mix(in srgb, var(--accent, #7ee2a8) 30%, transparent), color-mix(in srgb, var(--accent, #7ee2a8) 10%, transparent)); border-color: color-mix(in srgb, var(--accent, #7ee2a8) 50%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent, #7ee2a8) 30%, transparent), 0 10px 30px rgba(0,0,0,.3); }

@@ -116,6 +116,11 @@ function syncPanelOnly() {
 syncPanelOnly();
 document.addEventListener("fullscreenchange", syncPanelOnly);
 
+// Remote console mode (?remote=1): phone/laptop control surface instead of
+// the touchscreen stage. The portal server is authoritative, so everything
+// done here applies to the wall panel live (see initRemote/renderRemote).
+const REMOTE_MODE = new URLSearchParams(location.search).has("remote");
+
 // Client-side UI prefs (persisted in localStorage; server persists idle/art-interval).
 const uiPrefs = { mat: false };
 try {
@@ -1036,6 +1041,11 @@ $("#setTvDim")?.addEventListener("change", saveTv);
 $("#setUpdateUrl").addEventListener("change", (e) =>
   postSettings({ update: { manifest_url: e.target.value.trim() } }),
 );
+$("#setRemotePassword")?.addEventListener("change", async (e: any) => {
+  await postSettings({ remote_password: e.target.value });
+  e.target.value = "";
+  poll();
+});
 const saveMqtt = () =>
   postSettings({
     mqtt_host: $("#setMqttHost").value.trim() || "127.0.0.1",
@@ -1080,6 +1090,10 @@ try {
         // packaged installs stamp the real shell version in resources/app.
         if (el && v)
           el.textContent = v === api.electronVersion ? "dev build" : `v${v}`;
+        // Report the real shell version to the portal so the remote
+        // console can show/trigger updates for this screen.
+        if (v && v !== api.electronVersion)
+          void post("/api/shell/info", { version: v });
       })
       .catch(() => {});
     const row = $("#setShellUpdate");
@@ -1089,6 +1103,11 @@ try {
     if (el) el.textContent = "— (browser)";
   }
   api?.onShellUpdate?.((info: any) => {
+    void post("/api/shell-update/result", {
+      result: "available",
+      version: info.version,
+      current: info.current,
+    });
     const b = $("#shellUpdateBanner");
     const t = $("#shellUpdateText");
     const text = `Panel app v${info.current} → v${info.version} ready`;
@@ -1100,6 +1119,11 @@ try {
     if (ab) ab.hidden = false;
   });
   api?.onShellUpdateCheck?.((info: any) => {
+    void post("/api/shell-update/result", {
+      result: info.result,
+      version: info.version,
+      current: info.current,
+    });
     const st = $("#setShellUpdateStatus");
     if (!st) return;
     if (info.result === "up-to-date")
@@ -1278,7 +1302,7 @@ let artReplenishPromise: Promise<boolean> | null = null;
 let artReplenishAt = 0;
 async function replenishArtList(force = false): Promise<boolean> {
   if (artReplenishPromise) return artReplenishPromise;
-  if (!force && Date.now() - artReplenishAt < 15000) return false;
+  if (!force && Date.now() - artReplenishAt < 30000) return false;
   artReplenishPromise = (async () => {
     artReplenishAt = Date.now();
     const r = await fetch("/api/artlist?fresh=1");
@@ -1344,9 +1368,10 @@ function showArtAt(idx: number, opts?: { push?: boolean }) {
       }
     }
     updateArtFavUI();
-    // Running low on unseen pieces? Top up in the background so the next
-    // advance never has to wait on the network.
-    if (unseenArtCount() <= 40) void replenishArtList();
+    // Keep topping up in the background while the server-side reserve is
+    // still filling toward thousands of unseen pieces, so the in-memory
+    // pool grows with it and advances never wait on the network.
+    if (unseenArtCount() <= 1500) void replenishArtList();
   };
   back.onload = swap;
   setTimeout(swap, 800);
@@ -1465,8 +1490,13 @@ function updateArtFavUI() {
 function updateArtPoolInfo() {
   const el = $("#setArtPoolInfo");
   if (!el) return;
+  const reserve = serverState?.art_reservoir;
   el.textContent = artItems.length
-    ? `In rotation now: ${artItems.length} pieces (${unseenArtCount()} unseen). Fresh pieces are fetched automatically as the slideshow runs, so online sources keep supplying new pieces instead of cycling a fixed set.`
+    ? `In rotation now: ${artItems.length} pieces (${unseenArtCount()} unseen${
+        reserve
+          ? `, reserve ${reserve.unseen} unseen / ${reserve.total} stored`
+          : ""
+      }). The server keeps a reserve of thousands of unseen pieces topped up from online sources, so the slideshow effectively never repeats.`
     : "No artwork in rotation yet.";
 }
 function showArtFavToast(fav: boolean) {
@@ -1807,6 +1837,16 @@ function applyServerSettings(s) {
   }
   if (st.update)
     setVal("#setUpdateUrl", st.update.manifest_url || DEFAULT_MANIFEST_URL);
+  const rpState = $("#setRemotePasswordState");
+  if (rpState)
+    rpState.textContent = st.remote_password_configured
+      ? "password set ✓"
+      : "not set";
+  const rpInput = $("#setRemotePassword");
+  if (rpInput && focused !== rpInput)
+    rpInput.placeholder = st.remote_password_configured
+      ? "Remote password configured ✓ (type to change, clear to remove)"
+      : "Optional — gates ?remote=1 login";
   setVal("#setMqttHost", st.mqtt_host);
   setVal("#setMqttPort", st.mqtt_port);
   const mqSt = $("#setMqttStatus");
@@ -1907,6 +1947,300 @@ async function applyPortalUpdate() {
 $("#updateNowBtn")?.addEventListener("click", applyPortalUpdate);
 $("#setUpdateApply")?.addEventListener("click", applyPortalUpdate);
 
+// ---------------------------------------------------------- remote console
+// Phone/laptop control (?remote=1): display mode, devices, artwork and
+// updates — everything server-authoritative, so it applies to the wall
+// panel live without touching it. Shell (panel app) updates are bridged:
+// this console asks via /api/remote/shell-update/*, the panel renderer
+// acts on the timestamps in maybeHandleShellCommands() and reports results
+// back to /api/shell-update/result.
+let remoteAuthRequired = false;
+let remoteAuthed = true;
+let remoteDevSig = "";
+let lastShellCheckAt = 0;
+let lastShellApplyAt = 0;
+function maybeHandleShellCommands() {
+  const su = serverState?.shell_update;
+  if (!su) return;
+  const api = (window as any).kioskAPI;
+  if (!api) return;
+  if (su.check_requested_at > lastShellCheckAt) {
+    lastShellCheckAt = su.check_requested_at;
+    try {
+      api.checkShellUpdate?.();
+    } catch {}
+  }
+  if (su.apply_requested_at > lastShellApplyAt) {
+    lastShellApplyAt = su.apply_requested_at;
+    try {
+      api.applyShellUpdate?.();
+    } catch {}
+  }
+}
+function updateRemoteGate() {
+  const locked = remoteAuthRequired && !remoteAuthed;
+  const login = $("#remoteLogin");
+  const app = $("#remoteApp");
+  const lo = $("#remoteLogout");
+  if (login) login.hidden = !locked;
+  if (app) app.hidden = locked;
+  if (lo) lo.hidden = !remoteAuthRequired;
+}
+async function refreshRemoteAuth() {
+  try {
+    const r = await (await fetch("/api/auth/status")).json();
+    remoteAuthRequired = Boolean(r.required);
+    remoteAuthed = !remoteAuthRequired || Boolean(r.authed);
+  } catch {
+    remoteAuthed = true;
+  }
+  updateRemoteGate();
+}
+function initRemote() {
+  void refreshRemoteAuth();
+  $("#remoteLoginForm")?.addEventListener("submit", async (ev: any) => {
+    ev.preventDefault();
+    const input = $("#remotePasswordInput");
+    const err = $("#remoteLoginError");
+    const r = await post("/api/auth/login", {
+      password: input?.value || "",
+    });
+    if (r?.ok) {
+      if (input) input.value = "";
+      if (err) err.textContent = "";
+      await refreshRemoteAuth();
+      if (serverState) renderRemote(serverState);
+    } else if (err) {
+      err.textContent = "Wrong password — try again.";
+    }
+  });
+  $("#remoteLogout")?.addEventListener("click", async () => {
+    await post("/api/auth/logout", {});
+    remoteAuthed = false;
+    updateRemoteGate();
+  });
+  $$("[data-remote-mode]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      await post("/api/mode", { mode: (b as HTMLElement).dataset.remoteMode });
+      poll();
+    }),
+  );
+  $("#remoteArtInterval")?.addEventListener("change", async (e: any) => {
+    await post("/api/art-interval", {
+      seconds: parseInt(e.target.value, 10),
+    });
+    poll();
+  });
+  $("#remoteArtSource")?.addEventListener("change", async (e: any) => {
+    await postSettings({ art_source: e.target.value });
+    poll();
+  });
+  $("#remoteTopUp")?.addEventListener("click", async () => {
+    const b: any = $("#remoteTopUp");
+    const st = $("#remoteArtStatus");
+    if (b) b.disabled = true;
+    if (st)
+      st.textContent =
+        "Fetching fresh pieces from online sources… (the reserve keeps filling to thousands in the background)";
+    const r = await post("/api/art/top-up", {});
+    if (st)
+      st.textContent = r?.ok
+        ? `Reserve: ${r.unseen} unseen (${r.total} stored, target ${r.target}).`
+        : `Top-up failed: ${r?.error || "see portal log"}`;
+    if (b) b.disabled = false;
+    poll();
+  });
+  $("#remoteHistoryReset")?.addEventListener("click", async () => {
+    if (
+      !confirm(
+        "Reset seen history? Pieces already shown may come around again.",
+      )
+    )
+      return;
+    await post("/api/art/history/reset", {});
+    poll();
+  });
+  $("#remotePortalCheck")?.addEventListener("click", async () => {
+    const st = $("#remotePortalUpdateStatus");
+    if (st) st.textContent = "Checking portal…";
+    await post("/api/update/check", {});
+    poll();
+  });
+  $("#remotePortalApply")?.addEventListener("click", async () => {
+    if (confirm("Update the portal server now? It may restart."))
+      await applyPortalUpdate();
+    poll();
+  });
+  $("#remoteShellCheck")?.addEventListener("click", async () => {
+    const st = $("#remoteShellStatus");
+    const r = await post("/api/remote/shell-update/check", {});
+    if (st)
+      st.textContent = r?.ok
+        ? "Requested — waiting for the wall panel to check…"
+        : `Request failed: ${r?.error || "?"}`;
+    poll();
+  });
+  $("#remoteShellApply")?.addEventListener("click", async () => {
+    if (
+      !confirm(
+        "Restart the panel app to finish updating? The wall screen will go dark briefly.",
+      )
+    )
+      return;
+    const r = await post("/api/remote/shell-update/apply", {});
+    const st = $("#remoteShellStatus");
+    if (st && !r?.ok) st.textContent = `Request failed: ${r?.error || "?"}`;
+    poll();
+  });
+  $("#remoteOpenSettings")?.addEventListener("click", async () => {
+    document.body.classList.remove("remote-mode");
+    const rm = $("#remoteMode");
+    if (rm) rm.hidden = true;
+    if (!artItems.length) await initArt().catch(() => {});
+    openPanel("settings");
+    poll();
+  });
+}
+function remoteDeviceState(d: any): string {
+  if (d.type === "climate") return `${d.value ?? "--"}${d.unit || ""}`;
+  return tileStateText(d);
+}
+function renderRemoteDevices(s: any) {
+  const wrap = $("#remoteDevices");
+  if (!wrap) return;
+  const devs = s.devices || [];
+  const sig = devs.map((d: any) => d.id).join(",");
+  if (sig !== remoteDevSig) {
+    remoteDevSig = sig;
+    wrap.innerHTML = "";
+    for (const d of devs) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "remote-device";
+      b.dataset.remoteDevice = d.id;
+      b.innerHTML = `<span class="rd-name"></span><span class="rd-state"></span>`;
+      b.querySelector(".rd-name")!.textContent =
+        d.name + (d.room ? ` · ${d.room}` : "");
+      if (d.type === "lifx") {
+        b.addEventListener("click", async () => {
+          const cur = (serverState?.devices || []).find(
+            (x: any) => x.id === d.id,
+          );
+          await cmd("/api/light", { id: d.id, on: !(cur?.on === true) });
+          poll();
+        });
+      } else if (d.type === "wfrac") {
+        b.addEventListener("click", async () => {
+          const cur = (serverState?.devices || []).find(
+            (x: any) => x.id === d.id,
+          );
+          await cmd("/api/wfrac", {
+            id: d.id,
+            action: "power",
+            on: !(cur?.on === true),
+          });
+          poll();
+        });
+      } else {
+        b.classList.add("static");
+      }
+      wrap.appendChild(b);
+    }
+    if (!devs.length)
+      wrap.innerHTML = '<p class="muted">No devices configured.</p>';
+  }
+  for (const d of devs) {
+    const el = wrap.querySelector(`[data-remote-device="${d.id}"]`);
+    if (!el) continue;
+    el.classList.toggle("on", Boolean(d.on));
+    el.querySelector(".rd-state")!.textContent = remoteDeviceState(d);
+  }
+}
+function renderRemote(s: any) {
+  if (!REMOTE_MODE || !s) return;
+  updateRemoteGate();
+  if (remoteAuthRequired && !remoteAuthed) return;
+  const demoNote = $("#remoteDemoNote");
+  if (demoNote) demoNote.hidden = !s.demo;
+  const statusLine = $("#remoteStatusLine");
+  if (statusLine)
+    statusLine.textContent = `Portal v${s.version || "?"} · mode ${s.mode} · up ${fmtUptime(s.uptime_seconds)}`;
+  $$("[data-remote-mode]").forEach((b) =>
+    b.classList.toggle(
+      "active",
+      (b as HTMLElement).dataset.remoteMode === s.mode,
+    ),
+  );
+  const modeLine = $("#remoteModeLine");
+  if (modeLine)
+    modeLine.textContent =
+      s.mode === "off"
+        ? "Panel screen is off — choose Artwork to wake it."
+        : s.mode === "dashboard"
+          ? "Panel is showing Controls."
+          : "Panel is showing artwork.";
+  renderRemoteDevices(s);
+  const reserve = s.art_reservoir;
+  const artLine = $("#remoteArtLine");
+  if (artLine)
+    artLine.textContent = reserve
+      ? `${reserve.unseen} unseen pieces in reserve (${reserve.total} stored, target ${reserve.target}) · ${s.settings?.art_favourites?.length || 0} favourites · every ${s.art_interval_seconds}s`
+      : "—";
+  const intSel = $("#remoteArtInterval");
+  if (
+    intSel &&
+    document.activeElement !== intSel &&
+    s.art_interval_seconds &&
+    [...intSel.options].some(
+      (o: any) => o.value === String(s.art_interval_seconds),
+    )
+  )
+    intSel.value = String(s.art_interval_seconds);
+  const srcSel = $("#remoteArtSource");
+  if (srcSel && document.activeElement !== srcSel && s.settings?.art_source)
+    srcSel.value = s.settings.art_source;
+  const pv = $("#remotePortalVersion");
+  if (pv) pv.textContent = s.version ? `v${s.version}` : "—";
+  const upd = s.update || {};
+  const pStat = $("#remotePortalUpdateStatus");
+  if (pStat)
+    pStat.textContent =
+      upd.available && upd.latest?.version
+        ? `v${upd.latest.version} available${s.install_kind === "kubernetes" ? " — update on the server (deploy); the pod can't self-update" : ""}`
+        : upd.error
+          ? `check failed: ${upd.error}`
+          : upd.checked_at
+            ? "up to date ✓"
+            : "—";
+  const pApply = $("#remotePortalApply");
+  if (pApply) pApply.hidden = !(upd.available && upd.latest?.version);
+  const su = s.shell_update || {};
+  const sv = $("#remoteShellVersion");
+  if (sv)
+    sv.textContent = su.reported_version
+      ? `v${su.reported_version} (last seen ${new Date(su.reported_at * 1000).toLocaleTimeString()})`
+      : "not reported yet — panel app hasn't loaded since this feature shipped";
+  const sStat = $("#remoteShellStatus");
+  if (sStat) {
+    const res = su.last_result || "";
+    sStat.textContent = res.startsWith("available")
+      ? `v${su.last_version} ready — restart to apply`
+      : res === "up-to-date"
+        ? `up to date ✓ (v${su.reported_version || "?"})`
+        : res === "checking"
+          ? "checking on the panel…"
+          : res === "disabled"
+            ? "panel app updates unavailable in this install"
+            : res.startsWith("failed")
+              ? `check failed: ${res.replace(/^failed:/, "")}`
+              : su.check_requested_at
+                ? "check requested — waiting for the panel…"
+                : "—";
+  }
+  const sApply = $("#remoteShellApply");
+  if (sApply) sApply.hidden = su.last_result !== "available";
+}
+
 let polling = false;
 async function poll() {
   if (polling) return;
@@ -1973,6 +2307,8 @@ async function poll() {
   updateQuickAc(serverState);
   renderCornerInfo(serverState);
   applyServerSettings(serverState);
+  maybeHandleShellCommands();
+  if (REMOTE_MODE) renderRemote(serverState);
   renderApps(serverState);
   if (!$("#notifSheet")?.hidden) renderNotifications(serverState);
   if (panelView === "app-chat" && Date.now() - lastChatLoad > 8000) loadChat();
@@ -3333,8 +3669,15 @@ async function init() {
   applyUiPrefs();
   renderProfile();
   renderView();
+  if (REMOTE_MODE) {
+    document.body.classList.add("remote-mode");
+    const rm = $("#remoteMode");
+    if (rm) rm.hidden = false;
+    initRemote();
+  }
   applyHashView(); // deep link only (#/settings, #/app-maps…); default = art
-  void initArt(); // Online art discovery should not delay the first state poll.
+  // Remote console doesn't display art itself — skip the (large) artlist.
+  if (!REMOTE_MODE) void initArt(); // Online art discovery should not delay the first state poll.
   // Presence is controlled by sensors only when explicitly enabled.
   tick();
   setInterval(tick, 1000);

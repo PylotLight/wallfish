@@ -115,6 +115,31 @@ Armbian+Cage on Radxa — then autostart Electron via tty1 autologin +
 Cage as documented there. The portal server in embedded mode stays a
 folder (`portal/`) next to `electron/`; no Python anywhere.
 
+## Remote control (phone / laptop, no touching the panel)
+
+Open `http://<portal-host>:8099/?remote=1` in any browser on your LAN —
+bookmark it on your phone. It's a dedicated console (display mode,
+lights/aircon toggles, artwork interval/source + reserve size, and portal
++ panel-app updates); everything applies to the wall panel live because
+the portal server is authoritative. **Full settings** hands over to the
+normal settings UI in that same browser tab.
+
+- **Optional login:** Settings → System → *Remote console password*
+  (or `WALL_REMOTE_PASSWORD` in the service environment) makes
+  `?remote=1` ask for a password and gates its privileged actions
+  (panel-app update check/restart, art top-up) behind an HttpOnly cookie.
+  Unset = LAN-trusted, same as the panel itself. The wall panel/kiosk is
+  unaffected either way — don't expose the portal beyond your LAN.
+- **Panel-app updates from the phone:** the console asks the portal, the
+  wall screen's shell checks/downloads in the background and reports back;
+  *Restart panel app* here applies it when ready. Works even while nobody
+  is standing at the panel.
+- **Artwork reserve:** the portal keeps a persisted reserve
+  (`portal-art-reservoir.json` beside settings) of up to 3,000 unseen
+  online pieces, topped up in the background from randomised provider
+  batches. *Fetch fresh pieces now* in the remote console (or Settings →
+  Art pool info) shows the live count.
+
 ## Updating
 
 - **Portal in-app:** Settings → System → Updates defaults to GitHub
@@ -142,5 +167,7 @@ folder (`portal/`) next to `electron/`; no Python anywhere.
   and `install.sh` upgrades both preserve it.
 - Server state file (`portal-state.json` / `/state` volume) — settings
 - `portal-notes.json` — notes mini-app data
+- `portal-art-history.json` — seen-artwork history (prevents repeats)
+- `portal-art-reservoir.json` — unseen online artwork reserve
 - `art/` — your photos (never in the bundle)
 - `electron/config.json` — local shell config (gitignored, not in bundles)

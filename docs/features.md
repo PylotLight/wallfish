@@ -13,11 +13,12 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
 - ✅ Touch → panel; idle → art; leave → off; night override
 - ✅ Corner glance at rest (bottom-left): lights-on count + per-aircon indoor temp/mode chips on dark glass; tap opens Controls. No presence labels on the panel
 - ✅ Panel-only mode in Electron or with `?kiosk=1` (harness chrome hidden)
+- ✅ Remote console at `?remote=1` (phone/laptop): display mode, device toggles, artwork controls and portal + panel-app updates without touching the panel — optional password login (Settings → System or `WALL_REMOTE_PASSWORD`, HttpOnly cookie) gates the console's privileged actions; panel-app update check/restart is bridged through the portal
 
 ## Art & overlays
 
-- ✅ Art slideshow: local files + online/Immich photos only (no generated/placeholder art — an empty pool leaves the dark backdrop), crossfade, optional passe-partout mat. Seen pieces are recorded server-side (`portal-art-history.json` beside settings); advance picks a random unseen piece and fresh randomised online batches (random Picsum page / Wikimedia offset / Wallhaven seed) are merged in automatically as the pool runs low, so online sources effectively never repeat — swipe-back walks the session play stack, Settings → Art has **Reset seen history**, and history auto-resets only when a finite pool (local/Immich/favourites) is exhausted
-- ✅ Online art sources (Settings → Online art): Picsum seeds, Wikimedia Commons,
+- ✅ Art slideshow: local files + online/Immich photos only (no generated/placeholder art — an empty pool leaves the dark backdrop), crossfade, optional passe-partout mat. Seen pieces are recorded server-side (`portal-art-history.json` beside settings); advance picks a random unseen piece from a persisted server-side reserve (`portal-art-reservoir.json`, target 3,000 unseen) that a background loop keeps topped up with randomised online batches (random Picsum pages / Wikimedia offset / Wallhaven seed), so online sources effectively never repeat — swipe-back walks the session play stack, Settings → Art has **Reset seen history**, and history auto-resets only when a finite pool (local/Immich/favourites) is exhausted
+- ✅ Online art sources (Settings → Online art): Picsum list pages, Wikimedia Commons,
   Wallhaven and Openverse searches — proxied + disk-cached server-side, interleaved
   by provider, configurable queries + Nature-pack preset, art-source filter incl. `online`
 - ✅ Glass clock + date overlay

@@ -273,6 +273,9 @@
               <span class="set-label">Updates</span>
               <div class="set-row"><span>Panel app (this screen)</span><span class="muted" id="setShellVersion">—</span></div>
               <div class="set-row"><span>Portal server</span><span class="muted" id="setPortalVersion">—</span></div>
+              <div class="set-row"><span>Remote console password</span><span class="muted" id="setRemotePasswordState">not set</span></div>
+              <input class="txt-input" id="setRemotePassword" type="password" data-kbd placeholder="Optional — gates <portal>/?remote=1 login">
+              <p class="set-note">Phone/laptop control lives at <code>?remote=1</code> on this portal's address (bookmark it on your phone). Setting a password here (or <code>WALL_REMOTE_PASSWORD</code> in the service environment) makes the remote console ask for login; clearing the field removes it. The wall panel itself stays LAN-trusted either way.</p>
               <div class="set-inputs" id="setShellUpdate" hidden>
                 <button type="button" id="setShellCheck">Check panel app update</button>
                 <span class="muted" id="setShellUpdateStatus">—</span>
@@ -313,7 +316,7 @@
                 <button type="button" id="setNaturePack">Nature pack preset</button>
                 <button type="button" id="setArtHistoryReset">Reset seen history</button>
               </div>
-              <p class="set-note">Pieces you've already seen are skipped when the slideshow advances, and fresh online pieces are fetched automatically as the pool runs low — so online sources effectively never repeat. Resetting the seen history lets everything come round again from the top. <span id="setArtPoolInfo"></span></p>
+              <p class="set-note">The server keeps a reserve of thousands of unseen online pieces topped up in the background, and seen pieces are skipped — so online sources effectively never repeat. Resetting the seen history lets everything come round again from the top. <span id="setArtPoolInfo"></span></p>
             </div>
             <p class="set-note">In the Electron build these same controls stay in the web UI;
               only display power (blank/unblank) and kiosk lockdown live in the shell.</p>
@@ -506,6 +509,103 @@
     <ol id="log"></ol>
   </section>
 </main>
+
+<!-- Remote console (?remote=1): phone/laptop control without touching the
+     panel. Server state is authoritative, so everything here applies to
+     the panel live. Full settings open the normal UI below. -->
+<section id="remoteMode" hidden>
+  <div id="remoteLogin" class="remote-card remote-login" hidden>
+    <h1>Wallfish Remote</h1>
+    <p class="muted">Control the wall panel from this device — display, lights, aircon, artwork and updates. No need to touch the panel.</p>
+    <form id="remoteLoginForm">
+      <label class="remote-field">Password
+        <input id="remotePasswordInput" type="password" class="txt-input" autocomplete="current-password">
+      </label>
+      <button type="submit" class="remote-primary">Log in</button>
+      <p id="remoteLoginError" class="remote-error"></p>
+    </form>
+  </div>
+
+  <div id="remoteApp" hidden>
+    <header class="remote-head">
+      <div>
+        <h1>Wallfish Remote</h1>
+        <p id="remoteStatusLine" class="muted">Connecting…</p>
+      </div>
+      <div class="remote-head-actions">
+        <button type="button" id="remoteOpenSettings">Full settings</button>
+        <button type="button" id="remoteLogout" hidden>Log out</button>
+      </div>
+    </header>
+    <p id="remoteDemoNote" class="remote-note" hidden>Demo instance — virtual devices only; updates and settings are read-only here. Use your own portal on your LAN for full control.</p>
+
+    <section class="remote-card">
+      <h2>Display</h2>
+      <div class="remote-row" role="group" aria-label="Panel mode">
+        <button type="button" data-remote-mode="art">Artwork</button>
+        <button type="button" data-remote-mode="dashboard">Controls</button>
+        <button type="button" data-remote-mode="off">Off</button>
+      </div>
+      <p id="remoteModeLine" class="muted">—</p>
+    </section>
+
+    <section class="remote-card">
+      <h2>Devices</h2>
+      <div id="remoteDevices" class="remote-devices"><p class="muted">Loading…</p></div>
+    </section>
+
+    <section class="remote-card">
+      <h2>Artwork</h2>
+      <p id="remoteArtLine" class="muted">—</p>
+      <div class="remote-grid">
+        <label class="remote-field">Piece interval
+          <select id="remoteArtInterval">
+            <option value="5">5s</option>
+            <option value="15">15s</option>
+            <option value="30">30s</option>
+            <option value="60">60s</option>
+            <option value="300">5min</option>
+          </select>
+        </label>
+        <label class="remote-field">Art source
+          <select id="remoteArtSource">
+            <option value="all">All sources</option>
+            <option value="local">Local files only</option>
+            <option value="immich">Immich only</option>
+            <option value="online">Online only</option>
+            <option value="favourites">Favourites only</option>
+          </select>
+        </label>
+      </div>
+      <div class="remote-row">
+        <button type="button" id="remoteTopUp">Fetch fresh pieces now</button>
+        <button type="button" id="remoteHistoryReset">Reset seen history…</button>
+      </div>
+      <p id="remoteArtStatus" class="muted"></p>
+    </section>
+
+    <section class="remote-card">
+      <h2>Updates</h2>
+      <div class="remote-update-row">
+        <span>Portal server</span><span class="muted" id="remotePortalVersion">—</span>
+      </div>
+      <p id="remotePortalUpdateStatus" class="muted">—</p>
+      <div class="remote-row">
+        <button type="button" id="remotePortalCheck">Check portal update</button>
+        <button type="button" id="remotePortalApply" hidden>Update portal now</button>
+      </div>
+      <div class="remote-update-row">
+        <span>Panel app (wall screen)</span><span class="muted" id="remoteShellVersion">—</span>
+      </div>
+      <p id="remoteShellStatus" class="muted">—</p>
+      <div class="remote-row">
+        <button type="button" id="remoteShellCheck">Check panel app update</button>
+        <button type="button" id="remoteShellApply" hidden>Restart panel app</button>
+      </div>
+      <p class="muted remote-note">Panel app check/restart happens on the wall screen itself — this console asks it via the portal, so you never have to touch the panel.</p>
+    </section>
+  </div>
+</section>
 <script src="/app.js"></script>
 </body>
 </html>
