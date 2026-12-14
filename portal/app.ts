@@ -1076,15 +1076,16 @@ $("#setSuspendBtn")?.addEventListener("click", async () => {
 });
 for (const [sel, key] of [
   ["#setTheme", "ui_theme"],
+  ["#setFxQuality", "fx_quality"],
   ["#setEdgeFrame", "edge_frame_enabled"],
   ["#setCornerInfo", "corner_info_enabled"],
 ] as const) {
   $(sel)?.addEventListener("change", (e: any) =>
     postSettings({
       [key]:
-        typeof e.target.checked === "boolean" && key !== "ui_theme"
-          ? e.target.checked
-          : e.target.value,
+        key === "ui_theme" || key === "fx_quality"
+          ? e.target.value
+          : e.target.checked,
     }),
   );
 }
@@ -1183,6 +1184,24 @@ try {
         method: info.method,
       });
     });
+    // GPU renderer probe: software GL (SwiftShader/llvmpipe) makes
+    // backdrop blurs very expensive — the renderer auto-enables lowfx
+    // (unless fx_quality=high) and reports it for the remote console.
+    try {
+      const gc = document.createElement("canvas");
+      const gl: any =
+        gc.getContext("webgl") || (gc as any).getContext("experimental-webgl");
+      let gpu = "";
+      if (gl) {
+        const ext = gl.getExtension("WEBGL_debug_renderer_info");
+        gpu = ext
+          ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL))
+          : String(gl.getParameter(gl.RENDERER) || "");
+      }
+      if (!gpu) gpu = "none (WebGL unavailable)";
+      (window as any).__gpuRenderer = gpu;
+      void post("/api/display/info", { gpuRenderer: gpu });
+    } catch {}
     const row = $("#setShellUpdate");
     if (row) row.hidden = false;
   } else {
@@ -1340,6 +1359,36 @@ function renderProfile() {
 let artTimer: any = null;
 let artIntervalSec = 8;
 let artPlayStack: string[] = [];
+// URLs preloaded (in HTTP cache) as likely next pieces; pickNextArtIndex
+// consumes this queue so advances don't wait on the network.
+let artNextQueue: string[] = [];
+function fillArtPreloadQueue() {
+  if (serverState?.settings?.art_source === "favourites") {
+    artNextQueue = [];
+    return;
+  }
+  const recent = new Set(artPlayStack.slice(-10));
+  let guard = 0;
+  while (artNextQueue.length < 3 && guard++ < 24) {
+    const j = randomArtIndex(
+      (it) => !it.seen || (isFavourite(it) && !recent.has(it.url)),
+      artIdx,
+    );
+    if (j < 0) break;
+    const url = artItems[j].url;
+    if (url !== currentArtItem()?.url && !artNextQueue.includes(url))
+      artNextQueue.push(url);
+  }
+  for (const url of artNextQueue.slice(0, 3)) {
+    const im = new Image();
+    im.src = url;
+  }
+  const prevUrl = artPlayStack[artPlayStack.length - 2];
+  if (prevUrl) {
+    const im = new Image();
+    im.src = prevUrl;
+  }
+}
 function markArtSeen(item: any) {
   if (!item?.url || item.seen) return;
   item.seen = true;
@@ -1363,6 +1412,21 @@ function pickNextArtIndex(fromIdx = artIdx): number {
   const n = artItems.length;
   if (!n) return -1;
   const favOnly = serverState?.settings?.art_source === "favourites";
+  // Consume the preload queue first: those pieces are already in the HTTP
+  // cache, so the advance is instant instead of network-bound. (Random
+  // picks without this made every advance a fresh upstream fetch.)
+  if (!favOnly) {
+    while (artNextQueue.length) {
+      const url = artNextQueue.shift()!;
+      const j = artItems.findIndex((it: any) => it.url === url);
+      if (
+        j >= 0 &&
+        j !== fromIdx &&
+        (!artItems[j].seen || isFavourite(artItems[j]))
+      )
+        return j;
+    }
+  }
   let j: number;
   if (favOnly) {
     j = randomArtIndex((it) => !it.seen, fromIdx);
@@ -1461,30 +1525,14 @@ function showArtAt(idx: number, opts?: { push?: boolean }) {
     if (unseenArtCount() <= 1500) void replenishArtList();
   };
   back.onload = swap;
-  setTimeout(swap, 800);
+  // Fallback only if the load truly stalls: queued preloads make this rare,
+  // and fading in late beats flashing to a blank frame at 800ms.
+  setTimeout(swap, 2000);
   artFront = !artFront;
   restartArtTimer();
-  // Preload likely next pieces (random unseen picks) plus the previous
-  // play-stack entry for swipe-back, so advances feel instant.
-  const preloadIdx = new Set<number>();
-  const nxt = pickNextArtIndex(artIdx);
-  if (nxt >= 0) preloadIdx.add(nxt);
-  for (let k = 0; k < 2; k++) {
-    const j = randomArtIndex((it) => !it.seen, artIdx);
-    if (j >= 0) preloadIdx.add(j);
-  }
-  const prevUrl = artPlayStack[artPlayStack.length - 2];
-  if (prevUrl) {
-    const p = artItems.findIndex((it: any) => it.url === prevUrl);
-    if (p >= 0) preloadIdx.add(p);
-  }
-  for (const j of preloadIdx) {
-    const it = artItems[j];
-    if (it && it !== item) {
-      const im = new Image();
-      im.src = it.url;
-    }
-  }
+  // Preload the queued next pieces (consumed by pickNextArtIndex) plus
+  // the previous play-stack entry for swipe-back, so advances feel instant.
+  fillArtPreloadQueue();
 }
 async function showNextArt() {
   if (!artItems.length) return;
@@ -1550,6 +1598,7 @@ function stepArt(dir: number) {
 // by double-tap on the art or the overlay ♥ button. "Favourites only" art
 // source cycles just these pieces.
 let artFavourites = new Set<string>();
+let artFavAppliedSig = "";
 let artFavToastTimer: any = null;
 let lastArtTap: any = null;
 function currentArtItem(): any {
@@ -1637,6 +1686,7 @@ async function refreshArtList(): Promise<boolean> {
   const items = await r.json();
   const curUrlBefore = currentArtItem()?.url;
   artItems = Array.isArray(items) ? items : [];
+  artNextQueue = [];
   if (!artItems.length) {
     artIdx = 0;
     updateArtFavUI();
@@ -1844,9 +1894,8 @@ function applyServerSettings(s) {
   }
   const feedsEl = $("#setNewsFeeds");
   if (feedsEl && focused !== feedsEl && Array.isArray(st.news_feeds)) {
-    feedsEl.value = st.news_feeds
-      .map((f) => `${f.label} | ${f.url}`)
-      .join("\n");
+    const joined = st.news_feeds.map((f) => `${f.label} | ${f.url}`).join("\n");
+    if (feedsEl.value !== joined) feedsEl.value = joined;
   }
   $$(".app-toggle").forEach((el) => {
     if (focused !== el) el.checked = Boolean(st.apps_enabled?.[el.dataset.app]);
@@ -1987,9 +2036,15 @@ function applyServerSettings(s) {
     }`;
   }
   if (Array.isArray(st.art_favourites)) {
-    artFavourites = new Set(st.art_favourites);
-    for (const it of artItems) it.favourite = artFavourites.has(it.url);
-    updateArtFavUI();
+    // Sig-guard: re-annotating every item (thousands) on every poll is
+    // wasted work when the favourites list hasn't changed.
+    const favSig = st.art_favourites.join("\n");
+    if (favSig !== artFavAppliedSig) {
+      artFavAppliedSig = favSig;
+      artFavourites = new Set(st.art_favourites);
+      for (const it of artItems) it.favourite = artFavourites.has(it.url);
+      updateArtFavUI();
+    }
   }
   // Visual application.
   document
@@ -2001,10 +2056,23 @@ function applyServerSettings(s) {
   if (wx?.hidden) setForecastOpen(false);
   else renderWeather();
   const pct = s.display_brightness_pct ?? 100;
-  const stageEl = $("#stage");
-  if (stageEl)
-    stageEl.style.filter =
+  // CSS dimming fallback targets the artwork only (not the whole stage):
+  // cheaper than filtering the entire UI subtree, and controls stay
+  // readable at low brightness.
+  const matEl = $("#artMat");
+  if (matEl)
+    matEl.style.filter =
       !(window as any).__hwDim && pct < 100 ? `brightness(${pct / 100})` : "";
+  const fxQ = st.fx_quality || "auto";
+  const gpuLow =
+    /swiftshader|llvmpipe|software|angle \(google|webgl unavailable/i.test(
+      (window as any).__gpuRenderer || "",
+    );
+  document.body.classList.toggle(
+    "lowfx",
+    fxQ === "low" || (fxQ === "auto" && gpuLow),
+  );
+  setVal("#setFxQuality", fxQ);
   // Update banner + settings status.
   const upd = s.update || {};
   const banner = $("#updateBanner");
@@ -2416,7 +2484,7 @@ function renderRemote(s: any) {
     const hw = s.display_hw || {};
     dispLine.textContent =
       hw.power_method && hw.power_method !== "none"
-        ? `Panel hardware: brightness via ${hw.brightness_method || "—"}, screen power via ${hw.power_method} (Off really blanks the screen), sleep via ${hw.suspend_method || "—"}${hw.adblock ? ", adblock on" : ""}${hw.wol_mac ? `, WoL MAC ${hw.wol_mac}` : ""}.`
+        ? `Panel hardware: brightness via ${hw.brightness_method || "—"}, screen power via ${hw.power_method} (Off really blanks the screen), sleep via ${hw.suspend_method || "—"}${hw.adblock ? ", adblock on" : ""}${hw.wol_mac ? `, WoL MAC ${hw.wol_mac}` : ""}${hw.gpu_renderer ? ` · GPU: ${hw.gpu_renderer}` : ""}.`
         : "This panel has no hardware display control — Off/brightness use software dimming/blank only (browser mode).";
   }
   const themeSel = $("#remoteTheme");
@@ -4172,6 +4240,7 @@ function organizeSettingsTabs() {
     display: [
       "#setIdle",
       "#setBrightness",
+      "#setFxQuality",
       "#setTheme",
       "#setEdgeFrame",
       "#setEdgeStrength",

@@ -151,6 +151,13 @@
               <button type="button" id="setSuspendBtn">Sleep this device</button>
               <p class="set-note">Full suspend (screen black + device asleep), distinct from display Off above. Wake: power button/touch/keyboard per hardware.</p>
             </div>
+            <label class="set-row"><span>Effects quality</span>
+              <select id="setFxQuality">
+                <option value="auto">Auto (detect GPU)</option>
+                <option value="high">High (full blur)</option>
+                <option value="low">Low (cheap glass)</option>
+              </select>
+            </label>
             <label class="set-row"><span>Glass theme</span>
               <select id="setTheme">
                 <option value="glass">Glass (default)</option>

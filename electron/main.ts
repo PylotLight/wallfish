@@ -616,6 +616,9 @@ function createWindow(): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // Kiosk is always the foreground app; never throttle its timers/rAF
+      // when the compositor considers the window occluded (e.g. DPMS off).
+      backgroundThrottling: false,
       // Embedded signed-in Google Maps (<webview> guest, Maps page only).
       // Guests get no portal preload; navigation is fenced to Google hosts
       // in registerReady's web-contents-created handler below.
@@ -916,6 +919,9 @@ function registerReady(): void {
     }
     createWindow();
     win?.webContents.on("did-finish-load", notifyShellUpdate);
+    try {
+      console.log("[gpu] features:", JSON.stringify(app.getGPUFeatureStatus()));
+    } catch {}
     startModePoll();
     scheduleShellUpdateChecks();
 

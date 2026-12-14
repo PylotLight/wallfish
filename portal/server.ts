@@ -359,6 +359,7 @@ interface Settings {
   corner_info_enabled: boolean;
   panel_mac: string;
   routines: Routine[];
+  fx_quality: string;
   art_online: {
     enabled: boolean;
     providers: string[];
@@ -448,6 +449,7 @@ const settings: Settings = {
   corner_info_enabled: true,
   panel_mac: "",
   routines: [],
+  fx_quality: "auto",
   art_online: {
     enabled: true,
     providers: ["picsum", "wikimedia", "wallhaven"],
@@ -626,6 +628,8 @@ function mergeSettings(p: any): void {
     settings.ui_theme = p.ui_theme;
   if (typeof p.panel_mac === "string")
     settings.panel_mac = p.panel_mac.trim().slice(0, 32);
+  if (["auto", "high", "low"].includes(p.fx_quality))
+    settings.fx_quality = p.fx_quality;
   if (Array.isArray(p.routines)) {
     const cleanAction = (a: any): RoutineAction | null => {
       if (!a || typeof a !== "object") return null;
@@ -2454,11 +2458,19 @@ function reservoirItems(): any[] {
   const cfg = settings.art_online;
   if (!cfg.enabled) return [];
   const favSet = new Set(settings.art_favourites);
-  return artReservoir.filter(
+  const all = artReservoir.filter(
     (it: any) =>
       cfg.providers.includes(it.source) &&
       (!artHistorySet.has(it.url) || favSet.has(it.url)),
   );
+  // Cap the wire payload: a random slice is plenty for the panel's
+  // in-memory pool (the full reserve stays server-side; replenish merges
+  // fresh slices). Favourites are always included.
+  const CAP = 1600;
+  if (all.length <= CAP) return all;
+  const favs = all.filter((it: any) => favSet.has(it.url));
+  const rest = all.filter((it: any) => !favSet.has(it.url));
+  return [...favs, ...sampleRandom(rest, Math.max(0, CAP - favs.length))];
 }
 let reservoirTopupInflight: Promise<number> | null = null;
 async function topUpArtReservoir(
@@ -2609,6 +2621,7 @@ const displayHwState: {
   adblock: boolean | null;
   wol_mac: string;
   panel_ip: string;
+  gpu_renderer: string;
 } = {
   reported_at: 0,
   brightness_method: "",
@@ -2622,6 +2635,7 @@ const displayHwState: {
   adblock: null,
   wol_mac: "",
   panel_ip: "",
+  gpu_renderer: "",
 };
 
 // ------------------------------------------------------------- routines
@@ -3745,6 +3759,8 @@ async function handlePost(path: string, req: Request): Promise<Response> {
     if (wolMac) displayHwState.wol_mac = wolMac;
     const panelIp = str("panel_ip") ?? str("panelIp");
     if (panelIp) displayHwState.panel_ip = panelIp.slice(0, 48);
+    const gpu = str("gpu_renderer", 160) ?? str("gpuRenderer", 160);
+    if (gpu) displayHwState.gpu_renderer = gpu;
     if (typeof data.adblockEnabled === "boolean")
       displayHwState.adblock = data.adblockEnabled;
     else if (typeof data.adblock === "boolean")
@@ -4066,7 +4082,7 @@ const server = Bun.serve({
         try {
           if (existsSync(cacheFile))
             return new Response(Bun.file(cacheFile), {
-              headers: { "Cache-Control": "public, max-age=86400" },
+              headers: { "Cache-Control": "public, max-age=86400, immutable" },
             });
           const res = await fetch(target, {
             headers: { "User-Agent": "wallportal/1.0" },
@@ -4114,7 +4130,7 @@ const server = Bun.serve({
           return new Response(buf, {
             headers: {
               "Content-Type": ctype,
-              "Cache-Control": "public, max-age=86400",
+              "Cache-Control": "public, max-age=86400, immutable",
             },
           });
         } catch (e) {

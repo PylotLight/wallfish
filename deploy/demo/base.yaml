@@ -98,7 +98,7 @@ spec:
             limits: {cpu: 200m, memory: 128Mi}
           volumeMounts:
             - {name: app, mountPath: /app, readOnly: true}
-            - {name: art, mountPath: /art, readOnly: true}
+            - {name: art, mountPath: /art}
             - {name: state, mountPath: /state}
       volumes:
         - name: app
