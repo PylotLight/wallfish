@@ -96,6 +96,7 @@
             <span class="dash-top-spacer"></span>
             <button type="button" id="panelAllOff">All lights off</button>
           </div>
+          <div id="routineTiles" class="routine-tiles"></div>
           <div class="tiles" id="tiles"></div>
         </section>
 
@@ -130,6 +131,7 @@
               <button type="button" data-set-tab="feeds">Feeds &amp; Location</button>
               <button type="button" data-set-tab="apps">Apps &amp; Voice</button>
               <button type="button" data-set-tab="system">System</button>
+              <button type="button" data-set-tab="routines">Routines</button>
             </nav>
             <label class="set-row"><span>Idle → art after</span>
               <select id="setIdle">
@@ -145,6 +147,7 @@
               <span class="set-label">Display brightness (panel screen)</span>
               <input type="range" id="setBrightness" min="10" max="100" step="1" value="100" aria-label="Display brightness percent">
               <p class="set-note" id="setBrightnessNote">—</p>
+              <input class="txt-input" id="setPanelMac" data-kbd placeholder="Panel MAC for Wake-on-LAN (auto-reported by the panel app)">
               <button type="button" id="setSuspendBtn">Sleep this device</button>
               <p class="set-note">Full suspend (screen black + device asleep), distinct from display Off above. Wake: power button/touch/keyboard per hardware.</p>
             </div>
@@ -341,6 +344,15 @@
             </div>
             <p class="set-note">In the Electron build these same controls stay in the web UI;
               only display power (blank/unblank) and kiosk lockdown live in the shell.</p>
+            <div class="set-block" id="routinesEditor">
+              <span class="set-label">Routines (manual tiles + daily schedule)</span>
+              <div id="routineEditorList"></div>
+              <div class="set-inputs">
+                <button type="button" id="routineAdd">Add routine</button>
+                <button type="button" id="routinePresetEvening">Evening preset</button>
+              </div>
+              <p class="set-note">Routines run from the Controls tiles, the remote console, or at their scheduled time (blank = manual only). Put <b>Sleep device</b> last — everything before it still runs, then the panel suspends.</p>
+            </div>
           </div>
         </section>
 
@@ -574,7 +586,9 @@
       <p id="remoteDisplayLine" class="muted">—</p>
       <div class="remote-row">
         <button type="button" id="remoteSuspend">Sleep device</button>
+        <button type="button" id="remoteWake">Wake device (WoL)</button>
       </div>
+      <p id="remoteWakeStatus" class="muted"></p>
       <p id="remoteSuspendStatus" class="muted"></p>
       <div class="remote-grid">
         <label class="remote-field">Theme
@@ -592,6 +606,12 @@
     <section class="remote-card">
       <h2>Devices</h2>
       <div id="remoteDevices" class="remote-devices"><p class="muted">Loading…</p></div>
+    </section>
+
+    <section class="remote-card">
+      <h2>Routines</h2>
+      <div id="remoteRoutines" class="remote-row"><p class="muted">No routines yet — add one in Full settings → Routines.</p></div>
+      <p id="remoteRoutineStatus" class="muted"></p>
     </section>
 
     <section class="remote-card">

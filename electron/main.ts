@@ -34,6 +34,7 @@ import { createHash } from "node:crypto";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 
 const execFileAsync = promisify(execFile);
@@ -272,6 +273,24 @@ function findOnPath(name: string): string | null {
   }
   return null;
 }
+function primaryNetwork(): { mac: string; ip: string } {
+  try {
+    const ifaces = os.networkInterfaces();
+    for (const name of Object.keys(ifaces)) {
+      if (name === "lo" || /docker|veth|br-/.test(name)) continue;
+      for (const a of ifaces[name] || []) {
+        if (
+          a.family === "IPv4" &&
+          !a.internal &&
+          a.mac &&
+          a.mac !== "00:00:00:00:00:00"
+        )
+          return { mac: a.mac, ip: a.address };
+      }
+    }
+  } catch {}
+  return { mac: "", ip: "" };
+}
 function detectBacklightDevice(): string {
   if (CFG.backlightDevice) return CFG.backlightDevice;
   try {
@@ -286,6 +305,8 @@ interface DisplayCaps {
   backlightDevice: string;
   suspendMethod: string;
   adblockEnabled: boolean;
+  wolMac: string;
+  panelIp: string;
   configuredBlank: boolean;
   configuredUnblank: boolean;
   configuredDim: boolean;
@@ -313,12 +334,15 @@ function displayCaps(): DisplayCaps {
     : findOnPath("loginctl")
       ? "loginctl"
       : "none";
+  const net = primaryNetwork();
   cachedCaps = {
     brightnessMethod,
     powerMethod,
     backlightDevice: device,
     suspendMethod,
     adblockEnabled: process.env.WALL_ADBLOCK !== "0",
+    wolMac: net.mac,
+    panelIp: net.ip,
     configuredBlank: Boolean(CFG.blankCommand),
     configuredUnblank: Boolean(CFG.unblankCommand),
     configuredDim: Boolean(CFG.dimCommand),

@@ -1055,6 +1055,10 @@ $("#setBrightness")?.addEventListener("change", async (e: any) => {
   });
   poll();
 });
+$("#setPanelMac")?.addEventListener("change", async (e: any) => {
+  await postSettings({ panel_mac: e.target.value.trim() });
+  poll();
+});
 $("#setSuspendBtn")?.addEventListener("click", async () => {
   if (
     !confirm(
@@ -1969,6 +1973,9 @@ function applyServerSettings(s) {
   const esSlider = $("#setEdgeStrength");
   if (esSlider && focused !== esSlider && st.edge_frame_strength !== undefined)
     esSlider.value = String(st.edge_frame_strength);
+  const macInput = $("#setPanelMac");
+  if (macInput && focused !== macInput && st.panel_mac)
+    macInput.value = st.panel_mac;
   setVal("#setMqttHost", st.mqtt_host);
   setVal("#setMqttPort", st.mqtt_port);
   const mqSt = $("#setMqttStatus");
@@ -2200,6 +2207,34 @@ function initRemote() {
         : `Request failed: ${r?.error || "?"}`;
     poll();
   });
+  $("#remoteWake")?.addEventListener("click", async () => {
+    const st = $("#remoteWakeStatus");
+    const r = await post("/api/remote/device/wake", {});
+    if (st)
+      st.textContent = r?.ok
+        ? `Magic packet sent to ${r.mac} (${(r.sent_to || []).map((t: any) => t.host).join(", ")}) — if the panel's Wi-Fi/Ethernet WoL is enabled it will wake in a few seconds.`
+        : `Wake failed: ${r?.error || "?"}`;
+  });
+  $("#remoteRoutines")?.addEventListener("click", async (ev: any) => {
+    const b = (ev.target as HTMLElement).closest("[data-remote-routine]");
+    if (!b) return;
+    const r = (serverState?.settings?.routines || []).find(
+      (x: any) => x.id === (b as HTMLElement).dataset.remoteRoutine,
+    );
+    if (!r) return;
+    if (
+      routineHasSuspend(r) &&
+      !confirm(`Run “${r.name}”? It will sleep the panel device at the end.`)
+    )
+      return;
+    const res = await post("/api/routine/run", { id: r.id });
+    const st = $("#remoteRoutineStatus");
+    if (st)
+      st.textContent = res?.ok
+        ? `Ran ${r.name}`
+        : `Failed: ${res?.error || "?"}`;
+    poll();
+  });
   $("#remoteTheme")?.addEventListener("change", async (e: any) => {
     await postSettings({ ui_theme: e.target.value });
     poll();
@@ -2381,7 +2416,7 @@ function renderRemote(s: any) {
     const hw = s.display_hw || {};
     dispLine.textContent =
       hw.power_method && hw.power_method !== "none"
-        ? `Panel hardware: brightness via ${hw.brightness_method || "—"}, screen power via ${hw.power_method} (Off really blanks the screen), sleep via ${hw.suspend_method || "—"}${hw.adblock ? ", adblock on" : ""}.`
+        ? `Panel hardware: brightness via ${hw.brightness_method || "—"}, screen power via ${hw.power_method} (Off really blanks the screen), sleep via ${hw.suspend_method || "—"}${hw.adblock ? ", adblock on" : ""}${hw.wol_mac ? `, WoL MAC ${hw.wol_mac}` : ""}.`
         : "This panel has no hardware display control — Off/brightness use software dimming/blank only (browser mode).";
   }
   const themeSel = $("#remoteTheme");
@@ -2391,6 +2426,37 @@ function renderRemote(s: any) {
   if (edgeChk && document.activeElement !== edgeChk)
     edgeChk.checked = s.settings?.edge_frame_enabled !== false;
   renderRemoteDevices(s);
+  {
+    const routines = s.settings?.routines || [];
+    const rsig = routines
+      .map(
+        (r: any) =>
+          `${r.id}|${r.name}|${r.schedule}|${r.enabled === false ? "!" : ""}`,
+      )
+      .join(";");
+    const rw = $("#remoteRoutines");
+    if (rw && rsig !== remoteRoutinesSig) {
+      remoteRoutinesSig = rsig;
+      rw.innerHTML = "";
+      if (!routines.length)
+        rw.innerHTML =
+          '<p class="muted">No routines yet — add one in Full settings → Routines.</p>';
+      for (const r of routines) {
+        if (r.enabled === false) continue;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.dataset.remoteRoutine = r.id;
+        b.textContent = r.name + (r.schedule ? ` · ${r.schedule}` : "");
+        rw.appendChild(b);
+      }
+    }
+    const lr = s.routines_last_run;
+    const rst = $("#remoteRoutineStatus");
+    if (rst && lr?.at && lr.at !== remoteRoutineStatusAt) {
+      remoteRoutineStatusAt = lr.at;
+      rst.textContent = `Last run: ${lr.name} — ${lr.summary}`;
+    }
+  }
   const reserve = s.art_reservoir;
   const artLine = $("#remoteArtLine");
   if (artLine)
@@ -2450,6 +2516,296 @@ function renderRemote(s: any) {
   }
   const sApply = $("#remoteShellApply");
   if (sApply) sApply.hidden = su.last_result !== "available";
+}
+
+// ------------------------------------------------------------- routines UI
+// Panel Controls tiles + Settings → Routines editor. Draft state is sig-
+// guarded so polls never rebuild the editor mid-edit; saves debounce and
+// pre-seed the sig so the server echo doesn't trigger a rebuild either.
+let routineTilesSig = "";
+let routineDraft: any[] | null = null;
+let routineEditorSig = "";
+let routineSaveTimer: any = null;
+let remoteRoutinesSig = "";
+let remoteRoutineStatusAt = 0;
+function routineHasSuspend(r: any): boolean {
+  return (r?.actions || []).some((a: any) => a.type === "suspend");
+}
+async function runRoutineById(id: string, name: string, hasSuspend: boolean) {
+  if (
+    hasSuspend &&
+    !confirm(`Run “${name}”? It will sleep this device at the end.`)
+  )
+    return;
+  const r = await post("/api/routine/run", { id });
+  flash(r?.ok ? `Routine ${name} ran` : `Routine failed: ${r?.error || "?"}`);
+  poll();
+}
+function renderRoutineTiles(s: any) {
+  const wrap = $("#routineTiles");
+  if (!wrap) return;
+  const routines = s.settings?.routines || [];
+  const sig = routines
+    .map((r: any) => `${r.id}|${r.name}|${r.schedule}`)
+    .join(";");
+  if (sig === routineTilesSig) return;
+  routineTilesSig = sig;
+  wrap.innerHTML = "";
+  for (const r of routines) {
+    if (r.enabled === false) continue;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "routine-tile";
+    b.innerHTML = `<span></span>${r.schedule ? `<span class="rt-when"></span>` : ""}`;
+    b.querySelector("span")!.textContent = r.name;
+    const w = b.querySelector(".rt-when");
+    if (w) w.textContent = r.schedule;
+    b.addEventListener(
+      "click",
+      () => void runRoutineById(r.id, r.name, routineHasSuspend(r)),
+    );
+    wrap.appendChild(b);
+  }
+}
+function defaultActionFor(type: string): any {
+  const devices = serverState?.devices || [];
+  const scenes = serverState?.scenes || [];
+  const firstLight = devices.find((d: any) => d.type === "lifx") || devices[0];
+  const firstAc = devices.find((d: any) => d.type === "wfrac");
+  switch (type) {
+    case "light":
+      return { type, device_id: firstLight?.id || "", on: true };
+    case "ac":
+      return {
+        type,
+        device_id: firstAc?.id || "",
+        on: true,
+        ac_mode: "",
+        temp_c: 24,
+      };
+    case "scene":
+      return { type, scene_id: scenes[0]?.id || "" };
+    case "mode":
+      return { type, mode: "off" };
+    case "brightness":
+      return { type, brightness_pct: 40 };
+    case "theme":
+      return { type, theme: "night" };
+    default:
+      return { type: "suspend" };
+  }
+}
+function actionControlsHtml(a: any): string {
+  const devices = serverState?.devices || [];
+  const scenes = serverState?.scenes || [];
+  const devOpts = (list: any[]) =>
+    list
+      .map(
+        (d: any) =>
+          `<option value="${escapeHtml(d.id)}"${d.id === a.device_id ? " selected" : ""}>${escapeHtml(d.name)}</option>`,
+      )
+      .join("");
+  const onOff = `<select class="ra-on"><option value="on"${a.on !== false ? " selected" : ""}>On</option><option value="off"${a.on === false ? " selected" : ""}>Off</option></select>`;
+  switch (a.type) {
+    case "light":
+      return `<select class="ra-target">${devOpts(devices.filter((d: any) => d.type !== "climate"))}</select>${onOff}<input class="ra-bright txt-input" type="number" min="5" max="100" placeholder="Bright %" value="${a.brightness_pct ?? ""}" style="width:92px">`;
+    case "ac":
+      return `<select class="ra-target">${devOpts(devices.filter((d: any) => d.type === "wfrac"))}</select>${onOff}<select class="ra-acmode"><option value="">mode keep</option>${["auto", "cool", "heat", "dry", "fan"].map((m) => `<option value="${m}"${a.ac_mode === m ? " selected" : ""}>${m}</option>`).join("")}</select><input class="ra-temp txt-input" type="number" min="16" max="35" step="0.5" placeholder="°C" value="${a.temp_c ?? ""}" style="width:76px">`;
+    case "scene":
+      return `<select class="ra-target">${scenes.map((sc: any) => `<option value="${escapeHtml(sc.id)}"${sc.id === a.scene_id ? " selected" : ""}>${escapeHtml(sc.name || sc.id)}</option>`).join("")}</select>`;
+    case "mode":
+      return `<select class="ra-mode">${["art", "dashboard", "off"].map((m) => `<option value="${m}"${a.mode === m ? " selected" : ""}>${m}</option>`).join("")}</select>`;
+    case "brightness":
+      return `<input class="ra-pct txt-input" type="number" min="5" max="100" value="${a.brightness_pct ?? 60}" style="width:92px"><span class="ra-note">%</span>`;
+    case "theme":
+      return `<select class="ra-theme">${["glass", "night", "dawn", "mono"].map((t) => `<option value="${t}"${a.theme === t ? " selected" : ""}>${t}</option>`).join("")}</select>`;
+    case "suspend":
+      return `<span class="ra-note">sleeps the panel device (run last)</span>`;
+    default:
+      return "";
+  }
+}
+function actionRowHtml(a: any): string {
+  const types = [
+    "light",
+    "ac",
+    "scene",
+    "mode",
+    "brightness",
+    "theme",
+    "suspend",
+  ];
+  return `<div class="routine-action-row" data-action-row><select class="ra-type">${types.map((t) => `<option value="${t}"${a.type === t ? " selected" : ""}>${t}</option>`).join("")}</select><span class="ra-controls">${actionControlsHtml(a)}</span><button type="button" data-del-action>✕</button></div>`;
+}
+function serializeRoutinesEditor(): any[] {
+  const cards = [...document.querySelectorAll("[data-routine-card]")];
+  return cards.map((card: any) => {
+    const actions = [...card.querySelectorAll("[data-action-row]")].map(
+      (row: any) => {
+        const type = row.querySelector(".ra-type")?.value || "suspend";
+        const a: any = { type };
+        const target = row.querySelector(".ra-target")?.value;
+        const onSel = row.querySelector(".ra-on")?.value;
+        if (type === "scene") {
+          if (target) a.scene_id = target;
+        } else if (target) a.device_id = target;
+        if (onSel) a.on = onSel === "on";
+        const bright = row.querySelector(".ra-bright")?.value;
+        if (bright) a.brightness_pct = parseInt(bright, 10);
+        const acmode = row.querySelector(".ra-acmode")?.value;
+        if (acmode) a.ac_mode = acmode;
+        const temp = row.querySelector(".ra-temp")?.value;
+        if (temp) a.temp_c = parseFloat(temp);
+        const mode = row.querySelector(".ra-mode")?.value;
+        if (mode) a.mode = mode;
+        const pct = row.querySelector(".ra-pct")?.value;
+        if (pct) a.brightness_pct = parseInt(pct, 10);
+        const theme = row.querySelector(".ra-theme")?.value;
+        if (theme) a.theme = theme;
+        return a;
+      },
+    );
+    return {
+      id: card.dataset.routineId || `r-${Date.now()}`,
+      name: card.querySelector(".routine-name")?.value || "Routine",
+      schedule: card.querySelector(".routine-schedule")?.value || "",
+      enabled: card.querySelector(".routine-enabled")?.checked !== false,
+      actions,
+    };
+  });
+}
+function saveRoutinesSoon() {
+  if (routineSaveTimer) clearTimeout(routineSaveTimer);
+  routineSaveTimer = setTimeout(() => {
+    const draft = serializeRoutinesEditor();
+    routineDraft = draft;
+    routineEditorSig = JSON.stringify(draft);
+    void postSettings({ routines: draft });
+  }, 400);
+}
+function buildRoutineEditorDom() {
+  const wrap = $("#routineEditorList");
+  if (!wrap) return;
+  const routines = routineDraft || [];
+  if (!routines.length) {
+    wrap.innerHTML = `<p class="muted">No routines yet.</p>`;
+    return;
+  }
+  wrap.innerHTML = routines
+    .map(
+      (r: any) => `
+  <div class="routine-card" data-routine-card data-routine-id="${escapeHtml(r.id)}">
+   <div class="routine-head">
+     <input class="txt-input routine-name" style="flex:1;min-width:140px" value="${escapeHtml(r.name)}" placeholder="Routine name">
+     <label class="ra-note">at <input class="routine-schedule" type="time" value="${escapeHtml(r.schedule || "")}"></label>
+     <label class="ra-note"><input type="checkbox" class="routine-enabled"${r.enabled === false ? "" : " checked"}> enabled</label>
+     <button type="button" data-run-routine>Run</button>
+     <button type="button" data-del-routine>Delete</button>
+   </div>
+   ${(r.actions || []).map((a: any) => actionRowHtml(a)).join("")}
+   <div class="routine-head" style="margin-top:8px"><button type="button" data-add-action>+ Add action</button></div>
+  </div>`,
+    )
+    .join("");
+}
+function renderRoutineEditor(s: any) {
+  const routines = s.settings?.routines || [];
+  const sig = JSON.stringify(routines);
+  if (sig === routineEditorSig) return;
+  const editor = $("#routinesEditor");
+  if (editor?.contains(document.activeElement) && routineDraft) return;
+  routineDraft = JSON.parse(JSON.stringify(routines));
+  routineEditorSig = sig;
+  buildRoutineEditorDom();
+}
+{
+  const editorEl = $("#routinesEditor");
+  editorEl?.addEventListener("change", (ev: any) => {
+    const t = ev.target as any;
+    if (t?.classList?.contains("ra-type")) {
+      const row = t.closest("[data-action-row]");
+      const controls = row?.querySelector(".ra-controls");
+      if (row && controls)
+        controls.innerHTML = actionControlsHtml(defaultActionFor(t.value));
+    }
+    saveRoutinesSoon();
+  });
+  editorEl?.addEventListener("click", async (ev: any) => {
+    const btn = (ev.target as HTMLElement).closest("button");
+    if (!btn) return;
+    const card = (btn as HTMLElement).closest("[data-routine-card]");
+    if (btn.hasAttribute("data-del-action")) {
+      btn.closest("[data-action-row]")?.remove();
+      saveRoutinesSoon();
+      return;
+    }
+    if (btn.hasAttribute("data-add-action") && card) {
+      btn
+        .closest(".routine-head")
+        ?.insertAdjacentHTML(
+          "beforebegin",
+          actionRowHtml(defaultActionFor("light")),
+        );
+      saveRoutinesSoon();
+      return;
+    }
+    if (btn.hasAttribute("data-del-routine") && card) {
+      card.remove();
+      saveRoutinesSoon();
+      return;
+    }
+    if (btn.hasAttribute("data-run-routine") && card) {
+      const draft = serializeRoutinesEditor();
+      routineDraft = draft;
+      routineEditorSig = JSON.stringify(draft);
+      await postSettings({ routines: draft });
+      const id = (card as HTMLElement).dataset.routineId || "";
+      const name =
+        (card.querySelector(".routine-name") as any)?.value || "Routine";
+      const actions = draft.find((r: any) => r.id === id)?.actions || [];
+      await runRoutineById(
+        id,
+        name,
+        actions.some((a: any) => a.type === "suspend"),
+      );
+    }
+  });
+  $("#routineAdd")?.addEventListener("click", () => {
+    const draft = serializeRoutinesEditor();
+    draft.push({
+      id: `r-${Date.now()}`,
+      name: `Routine ${draft.length + 1}`,
+      schedule: "",
+      enabled: true,
+      actions: [defaultActionFor("suspend")],
+    });
+    routineDraft = draft;
+    buildRoutineEditorDom();
+    saveRoutinesSoon();
+  });
+  $("#routinePresetEvening")?.addEventListener("click", () => {
+    const devs = serverState?.devices || [];
+    const lifx = devs.filter((d: any) => d.type === "lifx");
+    const find = (w: string) =>
+      lifx.find((d: any) => (d.id + " " + d.name).toLowerCase().includes(w));
+    const acts: any[] = [];
+    const living = find("living");
+    const bedroom = find("bedroom");
+    if (living) acts.push({ type: "light", device_id: living.id, on: false });
+    if (bedroom) acts.push({ type: "light", device_id: bedroom.id, on: true });
+    acts.push({ type: "suspend" });
+    const draft = serializeRoutinesEditor();
+    draft.push({
+      id: `evening-${Date.now()}`,
+      name: "Evening",
+      schedule: "",
+      enabled: true,
+      actions: acts,
+    });
+    routineDraft = draft;
+    buildRoutineEditorDom();
+    saveRoutinesSoon();
+  });
 }
 
 let polling = false;
@@ -2518,6 +2874,8 @@ async function poll() {
   updateQuickAc(serverState);
   renderCornerInfo(serverState);
   applyServerSettings(serverState);
+  renderRoutineTiles(serverState);
+  renderRoutineEditor(serverState);
   maybeHandleShellCommands();
   if (REMOTE_MODE) renderRemote(serverState);
   renderApps(serverState);
@@ -3837,6 +4195,7 @@ function organizeSettingsTabs() {
       "#setMqttHost",
       "#setUpdateUrl",
     ],
+    routines: ["#routinesEditor"],
   };
   const panes: Record<string, HTMLElement> = {};
   for (const name of Object.keys(groups)) {

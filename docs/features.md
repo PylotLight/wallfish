@@ -18,6 +18,8 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
 - ✅ Whole-device sleep: **Sleep device** (Settings → Display, or remote console) suspends via `systemctl`/`loginctl` in the shell (result reported before suspend freezes the panel); wake is hardware-dependent (power/touch/keyboard). Distinct from display Off (DPMS)
 - ✅ Edge blur frame: softened/darkened strips over the artwork edges (toggle + strength in Display settings) so clock/weather/status chips along the edges stay readable; plus glass themes (**Glass/Night/Dawn/Mono**), corner status-chips toggle, existing accent colours and passe-partout mat — all server settings, applied live and settable from the remote console
 - ✅ Panel-app adblock: built-in curated ad/tracker domain blocklist enforced in the shell's web sessions (portal page, Maps webview, AI popups; `WALL_ADBLOCK=0` disables) — no extra dependency; the maintained Ghostery engine (`@ghostery/adblocker-electron`) is the upgrade path if filter-rule support is ever needed. Shell heartbeat (version re-reported every minute) shows “panel seen … ago” in the remote console
+- ✅ Routines: named action sequences (lights/AC/scenes/panel mode/brightness/theme + suspend-last) run from Controls tiles, the remote console, or a daily HH:MM schedule (Settings → Routines editor; Evening preset seeds living-off/bedroom-on/sleep on first run); server-side execution with last-run summary in state
+- ✅ Wake-on-LAN/WLAN: remote *Wake device* sends a magic packet (broadcast + unicast to the panel IP) using the shell-reported MAC (or manual `panel_mac`); Wi-Fi WoWLAN is driver/DT-dependent (brcmfmac plausible, AIC8800 unproven — see INSTALL/hardware bench notes)
 
 ## Art & overlays
 

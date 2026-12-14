@@ -153,6 +153,16 @@ normal settings UI in that same browser tab.
   apply once suspended). The panel shell also blocks known ad/tracker
   hosts in all its web content (Maps, AI popups) by default
   (`WALL_ADBLOCK=0` disables).
+- **Wake-on-LAN/WLAN:** the remote console's *Wake device* sends a magic
+  packet (broadcast + unicast to the panel's IP) using the panel-reported
+  MAC (or `panel_mac` in Settings → Display). Ethernet WoL needs the usual
+  NIC/firmware enablement. For **Wi-Fi** (Radxa Zero 3W) it's WoWLAN:
+  enable before sleeping with `iw phy0 wowlan enable magic-packet
+  disconnect` (or NetworkManager `wifi.wake-on-wlan: magic` on the
+  connection); support is driver/DT-dependent — brcmfmac (AP6212 batches)
+  is the plausible path, AIC8800 (newer Wi-Fi 6 batches) is unproven.
+  Bench-test suspend→wake on the actual unit; if WoWLAN doesn't earn its
+  keep, prefer DPMS-off-when-away (device awake, ~1–2 W) over suspend.
 - **Artwork reserve:** the portal keeps a persisted reserve
   (`portal-art-reservoir.json` beside settings) of up to 3,000 unseen
   online pieces, topped up in the background from randomised provider

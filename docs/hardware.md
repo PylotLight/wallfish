@@ -20,6 +20,16 @@ prices are AUD as quoted there (Dec 2026 snapshots) — re-check before buying.
 - **Bench checks on arrival:** Electron GPU accel on Mali-G52/Panfrost
   (try on, fall back `WALL_DISABLE_GPU=1`), PSS memory, thermals in the
   enclosure, Wi-Fi stability (2.4/5 GHz), `wlopm` blank/unblank support.
+- **Wi-Fi variant matters for WoWLAN:** Zero 3W batches ship either an
+  AP6212 (Broadcom/brcmfmac) or a newer AIC8800 (Wi-Fi 6, out-of-tree
+  driver) module — check with `lsmod | grep -E 'brcmfmac|8800'` /
+  `dmesg | grep -i wifi`. brcmfmac has cfg80211 WoWLAN support (needs DT
+  SDIO wakeup routing + firmware patterns; enable via
+  `iw phy0 wowlan enable magic-packet` or NetworkManager
+  `wifi.wake-on-wlan magic`), the AIC8800 driver path is much less certain.
+  Bench-test suspend→magic-packet wake before relying on it; fallbacks in
+  order: display-DPMS-off instead of suspend (~1–2 W idle), RTC alarm wake,
+  Ethernet (USB-NIC WoL is unreliable), smart-plug power cycle.
 
 ## Display: 32″ touch IPS (lock-down shortlist, updated 2026-12-13)
 

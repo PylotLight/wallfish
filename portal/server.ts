@@ -215,6 +215,7 @@ const DEMO_POST_ALLOW = new Set([
   "/api/shell-update/result",
   "/api/display/info",
   "/api/device/suspend/result",
+  "/api/routine/run",
 ]);
 
 const events: string[] = [];
@@ -286,6 +287,24 @@ const state = {
 const SETTINGS_FILE =
   process.env.PORTAL_STATE_FILE ||
   nodePath.join(DISK_PORTAL_DIR, "portal-state.json");
+interface RoutineAction {
+  type: string; // light | ac | scene | mode | brightness | theme | suspend
+  device_id?: string;
+  scene_id?: string;
+  on?: boolean;
+  brightness_pct?: number;
+  mode?: string;
+  ac_mode?: string;
+  temp_c?: number;
+  theme?: string;
+}
+interface Routine {
+  id: string;
+  name: string;
+  schedule?: string; // "HH:MM" local time, "" = manual only
+  enabled?: boolean;
+  actions: RoutineAction[];
+}
 interface Settings {
   idle_seconds: number;
   art_interval_seconds: number;
@@ -338,6 +357,8 @@ interface Settings {
   edge_frame_strength: number;
   ui_theme: string;
   corner_info_enabled: boolean;
+  panel_mac: string;
+  routines: Routine[];
   art_online: {
     enabled: boolean;
     providers: string[];
@@ -425,6 +446,8 @@ const settings: Settings = {
   edge_frame_strength: 45,
   ui_theme: "glass",
   corner_info_enabled: true,
+  panel_mac: "",
+  routines: [],
   art_online: {
     enabled: true,
     providers: ["picsum", "wikimedia", "wallhaven"],
@@ -601,6 +624,55 @@ function mergeSettings(p: any): void {
     );
   if (["glass", "night", "dawn", "mono"].includes(p.ui_theme))
     settings.ui_theme = p.ui_theme;
+  if (typeof p.panel_mac === "string")
+    settings.panel_mac = p.panel_mac.trim().slice(0, 32);
+  if (Array.isArray(p.routines)) {
+    const cleanAction = (a: any): RoutineAction | null => {
+      if (!a || typeof a !== "object") return null;
+      const types = [
+        "light",
+        "ac",
+        "scene",
+        "mode",
+        "brightness",
+        "theme",
+        "suspend",
+      ];
+      if (!types.includes(String(a.type))) return null;
+      const out: RoutineAction = { type: String(a.type) };
+      if (typeof a.device_id === "string")
+        out.device_id = a.device_id.slice(0, 64);
+      if (typeof a.scene_id === "string")
+        out.scene_id = a.scene_id.slice(0, 64);
+      if (typeof a.on === "boolean") out.on = a.on;
+      if (a.brightness_pct !== undefined)
+        out.brightness_pct = clamp(a.brightness_pct, 5, 100, 100);
+      if (typeof a.mode === "string") out.mode = a.mode.slice(0, 16);
+      if (typeof a.ac_mode === "string") out.ac_mode = a.ac_mode.slice(0, 16);
+      if (a.temp_c !== undefined) out.temp_c = clamp(a.temp_c, 12, 35, 24);
+      if (typeof a.theme === "string") out.theme = a.theme.slice(0, 16);
+      return out;
+    };
+    settings.routines = (p.routines as any[])
+      .filter((r: any) => r && typeof r === "object")
+      .slice(0, 20)
+      .map((r: any, i: number) => ({
+        id:
+          typeof r.id === "string" && r.id
+            ? r.id.slice(0, 64)
+            : `routine-${i + 1}`,
+        name: String(r.name || `Routine ${i + 1}`).slice(0, 48),
+        schedule:
+          typeof r.schedule === "string" && /^\d{2}:\d{2}$/.test(r.schedule)
+            ? r.schedule
+            : "",
+        enabled: r.enabled !== false,
+        actions: (Array.isArray(r.actions) ? r.actions : [])
+          .map(cleanAction)
+          .filter(Boolean)
+          .slice(0, 20) as RoutineAction[],
+      }));
+  }
   if (typeof p.mqtt_host === "string" && p.mqtt_host.trim())
     settings.mqtt_host = p.mqtt_host.trim().slice(0, 64);
   if (p.mqtt_port !== undefined)
@@ -614,6 +686,28 @@ function mergeSettings(p: any): void {
   }
 }
 mergeSettings(persistedSettings.settings || {});
+// Seed a starter "Evening" routine on first run (living lights off,
+// bedroom lights on, sleep the panel) when matching LIFX devices exist.
+// Editable/deletable in Settings → Routines.
+if (!settings.routines.length) {
+  const lifxDevs = [...devices.values()].filter((d) => d.type === "lifx");
+  const byWord = (w: string) =>
+    lifxDevs.find(
+      (d) => d.id.toLowerCase().includes(w) || d.name.toLowerCase().includes(w),
+    );
+  const living = byWord("living");
+  const bedroom = byWord("bedroom");
+  const actions: RoutineAction[] = [];
+  if (living) actions.push({ type: "light", device_id: living.id, on: false });
+  if (bedroom) actions.push({ type: "light", device_id: bedroom.id, on: true });
+  if (actions.length) {
+    actions.push({ type: "suspend" });
+    settings.routines = [
+      { id: "evening", name: "Evening", schedule: "", enabled: true, actions },
+    ];
+    logEvent("seeded default Evening routine");
+  }
+}
 // An explicitly exported MQTT_HOST/MQTT_PORT wins over the persisted setting:
 // a systemd Environment= line (or a one-off `MQTT_HOST=... ./wall-portal`)
 // is a deliberate operator override, and it is what bites when a stale
@@ -2478,6 +2572,7 @@ function publicState(): any {
     update: updateState,
     shell_update: shellUpdateState,
     display_hw: displayHwState,
+    routines_last_run: routinesLastRun,
     art_reservoir: {
       unseen: reservoirUnseenCount(),
       total: artReservoir.length,
@@ -2512,6 +2607,8 @@ const displayHwState: {
   power_applied: boolean | null;
   suspend_method: string;
   adblock: boolean | null;
+  wol_mac: string;
+  panel_ip: string;
 } = {
   reported_at: 0,
   brightness_method: "",
@@ -2523,7 +2620,181 @@ const displayHwState: {
   power_applied: null,
   suspend_method: "",
   adblock: null,
+  wol_mac: "",
+  panel_ip: "",
 };
+
+// ------------------------------------------------------------- routines
+// Named multi-action sequences (lights/AC/scenes/display/sleep), run from
+// panel tiles, the remote console, or a daily HH:MM schedule. Execution
+// reuses the same internal paths as the device APIs. Suspend is applied
+// last (after every other action) via the shell command timestamp.
+const routinesLastRun: {
+  id: string;
+  name: string;
+  at: number;
+  ok: boolean;
+  summary: string;
+} = { id: "", name: "", at: 0, ok: false, summary: "" };
+async function executeRoutine(r: Routine): Promise<string[]> {
+  const notes: string[] = [];
+  let wantSuspend = false;
+  for (const a of r.actions || []) {
+    try {
+      if (a.type === "light") {
+        const dev = devices.get(String(a.device_id || ""));
+        if (!dev) throw new Error(`unknown device ${a.device_id}`);
+        if (dev.type === "lifx") {
+          const ack = await lifxSetPower(dev, !!a.on, 400);
+          if (ack) {
+            dev.on = !!a.on;
+            state.version++;
+          }
+          notes.push(
+            `${dev.name} ${a.on ? "on" : "off"}${ack ? "" : " (no LIFX ack)"}`,
+          );
+          if (ack && a.on && a.brightness_pct) {
+            await lifxSetColor(
+              dev,
+              dev.hue || 0,
+              dev.saturation_pct || 0,
+              a.brightness_pct,
+              dev.kelvin || 2700,
+              400,
+            );
+            dev.brightness_pct = a.brightness_pct;
+          }
+        } else if (dev.type === "wfrac") {
+          await wfracApply(dev, { operation: !!a.on });
+          notes.push(`${dev.name} ${a.on ? "on" : "off"}`);
+        } else {
+          executeDevicePower(dev, !!a.on);
+          notes.push(`${dev.name} ${a.on ? "on" : "off"}`);
+        }
+      } else if (a.type === "ac") {
+        const dev = devices.get(String(a.device_id || ""));
+        if (!dev || dev.type !== "wfrac")
+          throw new Error(`unknown aircon ${a.device_id}`);
+        const changes: StateChanges = {};
+        if (a.on !== undefined) changes.operation = a.on;
+        if (a.ac_mode) changes.mode = a.ac_mode as StateChanges["mode"];
+        if (a.temp_c !== undefined) changes.presetTempC = a.temp_c;
+        await wfracApply(dev, changes);
+        notes.push(
+          `${dev.name} AC ${a.on === false ? "off" : "on"}${a.ac_mode ? " " + a.ac_mode : ""}${a.temp_c ? " " + a.temp_c + "°" : ""}`,
+        );
+      } else if (a.type === "scene") {
+        const scene = (CONFIG.scenes || []).find(
+          (s) => s.id === String(a.scene_id || ""),
+        );
+        if (!scene?.command_topic)
+          throw new Error(`unknown scene ${a.scene_id}`);
+        publish(scene.command_topic, "ON");
+        notes.push(`scene ${scene.id}`);
+      } else if (a.type === "mode") {
+        const mode = String(a.mode || "");
+        if (!["off", "art", "dashboard"].includes(mode))
+          throw new Error(`bad mode ${mode}`);
+        state.manual_off = mode === "off";
+        setModeLocked(mode, `routine ${r.name}`);
+        publish("wallportal/mode", state.mode, true);
+        notes.push(`panel mode ${mode}`);
+      } else if (a.type === "brightness") {
+        if (DEMO) {
+          notes.push("brightness skipped (demo)");
+          continue;
+        }
+        settings.display_brightness_pct = Math.max(
+          5,
+          Math.min(100, Number(a.brightness_pct || 100)),
+        );
+        saveSettings();
+        state.version++;
+        notes.push(`brightness ${settings.display_brightness_pct}%`);
+      } else if (a.type === "theme") {
+        if (DEMO) {
+          notes.push("theme skipped (demo)");
+          continue;
+        }
+        if (!["glass", "night", "dawn", "mono"].includes(String(a.theme)))
+          throw new Error(`bad theme ${a.theme}`);
+        settings.ui_theme = String(a.theme);
+        saveSettings();
+        state.version++;
+        notes.push(`theme ${a.theme}`);
+      } else if (a.type === "suspend") {
+        wantSuspend = true;
+        notes.push("device suspend requested");
+      } else {
+        notes.push(`skipped unknown action ${a.type}`);
+      }
+    } catch (e) {
+      notes.push(`${a.type} failed: ${e}`);
+    }
+  }
+  if (wantSuspend) {
+    shellUpdateState.suspend_requested_at = Math.floor(Date.now() / 1000);
+    state.version++;
+  }
+  routinesLastRun.id = r.id;
+  routinesLastRun.name = r.name;
+  routinesLastRun.at = Math.floor(Date.now() / 1000);
+  routinesLastRun.ok = !notes.some((n) => n.includes("failed"));
+  routinesLastRun.summary = notes.join("; ");
+  state.version++;
+  logEvent(`routine "${r.name}" ran: ${routinesLastRun.summary}`);
+  return notes;
+}
+const routineFiredToday = new Set<string>();
+function routineScheduleTick(): void {
+  const now = new Date();
+  const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const day = now.toDateString();
+  for (const r of settings.routines) {
+    if (r.enabled === false || !r.schedule || r.schedule !== hhmm) continue;
+    const key = `${r.id}@${day}`;
+    if (routineFiredToday.has(key)) continue;
+    routineFiredToday.add(key);
+    void executeRoutine(r);
+  }
+}
+
+// ------------------------------------------------------------- wake-on-LAN
+// Magic packet sender (Ethernet WoL, and WoWLAN magic-packet wake when the
+// panel's Wi-Fi/driver/DT supports it — see INSTALL.md). Sent both as LAN
+// broadcast and unicast to the panel's reported IP (the unicast copy is
+// what an AP delivers to a power-saving associated station).
+function normalizeMac(raw: string): string {
+  const hex = String(raw || "").replace(/[^0-9a-fA-F]/g, "");
+  if (hex.length !== 12) return "";
+  return hex.toLowerCase().match(/../g)!.join(":");
+}
+function sendMagicPacket(
+  macRaw: string,
+  targets: { host: string; port: number }[],
+): number {
+  const mac = normalizeMac(macRaw);
+  if (!mac) return 0;
+  const macBuf = Buffer.from(mac.replace(/:/g, ""), "hex");
+  const pkt = Buffer.concat([
+    Buffer.alloc(6, 0xff),
+    ...Array.from({ length: 16 }, () => macBuf),
+  ]);
+  const sock = dgram.createSocket("udp4");
+  let sent = 0;
+  for (const t of targets) {
+    try {
+      sock.send(pkt, t.port, t.host, () => {});
+      sent++;
+    } catch {}
+  }
+  setTimeout(() => {
+    try {
+      sock.close();
+    } catch {}
+  }, 400);
+  return sent;
+}
 
 // Only project fields used by the panel; upstream responses contain file paths,
 // indexer details and failure diagnostics.
@@ -3470,6 +3741,10 @@ async function handlePost(path: string, req: Request): Promise<Response> {
       displayHwState.power_applied = data.ok;
     const sMethod = str("suspend_method") ?? str("suspendMethod");
     if (sMethod) displayHwState.suspend_method = sMethod;
+    const wolMac = normalizeMac(str("wol_mac") ?? str("wolMac") ?? "");
+    if (wolMac) displayHwState.wol_mac = wolMac;
+    const panelIp = str("panel_ip") ?? str("panelIp");
+    if (panelIp) displayHwState.panel_ip = panelIp.slice(0, 48);
     if (typeof data.adblockEnabled === "boolean")
       displayHwState.adblock = data.adblockEnabled;
     else if (typeof data.adblock === "boolean")
@@ -3517,6 +3792,41 @@ async function handlePost(path: string, req: Request): Promise<Response> {
       total: artReservoir.length,
       target: RESERVOIR_TARGET_UNSEEN,
     });
+  } else if (path === "/api/routine/run") {
+    const r = settings.routines.find((x) => x.id === String(data.id || ""));
+    if (!r) return jsonRes({ ok: false, error: "unknown routine" });
+    const notes = await executeRoutine(r);
+    return jsonRes({
+      ok: true,
+      routine: r.name,
+      notes,
+      last_run: routinesLastRun,
+    });
+  } else if (path === "/api/remote/device/wake") {
+    const gate = remoteGate(req);
+    if (gate) return gate;
+    const mac = normalizeMac(
+      String(data.mac || "") || settings.panel_mac || displayHwState.wol_mac,
+    );
+    if (!mac)
+      return jsonRes({
+        ok: false,
+        error:
+          "panel MAC unknown — open the panel app once so it reports, or set it in Settings → Display",
+      });
+    const portNum = Number(data.port);
+    const port =
+      Number.isInteger(portNum) && portNum > 0 && portNum <= 65535
+        ? portNum
+        : 9;
+    const targets = [{ host: "255.255.255.255", port }];
+    const ip = String(data.ip || displayHwState.panel_ip || "");
+    if (ip && ip !== "255.255.255.255") targets.push({ host: ip, port });
+    const sent = sendMagicPacket(mac, targets);
+    logEvent(
+      `wake magic packet -> ${mac} (${targets.map((t) => `${t.host}:${t.port}`).join(", ")})`,
+    );
+    return jsonRes({ ok: sent > 0, mac, sent_to: targets });
   } else if (path === "/api/mode") {
     if (["art", "dashboard", "off"].includes(data.mode)) {
       state.manual_off = data.mode === "off";
@@ -3896,4 +4206,5 @@ setTimeout(() => {
 setInterval(() => {
   void topUpArtReservoir(RESERVOIR_TARGET_UNSEEN, 2).catch(() => {});
 }, 60_000);
+setInterval(routineScheduleTick, 20_000);
 setTimeout(() => publishAllState("boot"), 500);
