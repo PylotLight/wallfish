@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 NS=wallfish-demo
 
-kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f - >/dev/null
 
 kubectl create configmap wall-portal-demo-app -n "$NS" \
   --from-file=server.ts=portal/server.ts \
@@ -17,7 +17,7 @@ kubectl create configmap wall-portal-demo-app -n "$NS" \
   --from-file=imports.d.ts=portal/imports.d.ts \
   --from-file=portal.json=deploy/demo/portal.json \
   --from-file=package.json=portal/package.json \
-  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f - >/dev/null
 
 kubectl apply -f deploy/demo/base.yaml
 kubectl rollout restart deploy/mosquitto deploy/wall-portal-demo -n "$NS"

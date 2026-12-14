@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 NS=kiosk-test
 
-kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f - >/dev/null
 
 # Real device registry (your IPs/serials) stays local + gitignored; the
 # tracked portal/portal.json is only an example with placeholder values.
@@ -21,7 +21,7 @@ kubectl create configmap kiosk-sim-app -n "$NS" \
   --from-file=imports.d.ts=portal/imports.d.ts \
   --from-file=portal.json="$PORTAL_JSON" \
   --from-file=package.json=portal/package.json \
-  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f - >/dev/null
 
 kubectl apply -f deploy/k8s/base.yaml
 # ConfigMaps are mounted as files; restart so the portal picks up app/config changes.
