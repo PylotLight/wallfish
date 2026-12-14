@@ -21,6 +21,7 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
 - ✅ Routines: named action sequences (lights/AC/scenes/panel mode/brightness/theme + suspend-last) run from Controls tiles, the remote console, or a daily HH:MM schedule (Settings → Routines editor; Evening preset seeds living-off/bedroom-on/sleep on first run); server-side execution with last-run summary in state
 - ✅ Wake-on-LAN/WLAN: remote *Wake device* sends a magic packet (broadcast + unicast to the panel IP) using the shell-reported MAC (or manual `panel_mac`); Wi-Fi WoWLAN is driver/DT-dependent (brcmfmac plausible, AIC8800 unproven — see INSTALL/hardware bench notes)
 - ✅ Performance: deterministic preload queue (advance consumes already-cached pieces instead of a fresh random fetch), reduced backdrop-blur radii/saturation, CSS dimming scoped to the artwork, poll render guards, capped artlist payloads (random reserve slice, favourites always included), immutable proxy caching + writable cluster art cache, and adaptive Low-FX mode (auto-detected software GPU → cheap glass/gradient edges; `fx_quality` setting overrides; GPU renderer reported in `display_hw`)
+- ✅ Smooth transitions: panel opens with opacity-only fade on the glass (rise motion on the header, no per-frame backdrop re-blur) and a symmetric fade-out on close; art overlay animates (opacity/translate/scale) both ways; tab switches intentionally stay instant (measured: fading them costs more dropped frames than it buys); Low-FX shortens animations and `prefers-reduced-motion` collapses them
 
 ## Art & overlays
 

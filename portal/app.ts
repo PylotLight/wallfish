@@ -235,10 +235,16 @@ function showPanelView(view: string) {
   if (view === "app-maps") initMapView();
   if (view === "status" && serverState) renderStatus(serverState);
 }
+let panelCloseTimer: ReturnType<typeof setTimeout> | null = null;
 function openPanel(view?: string) {
   const dm = $("#dashMode");
   if (!dm) return;
   lastLocalIntentAt = Date.now();
+  if (panelCloseTimer) {
+    clearTimeout(panelCloseTimer);
+    panelCloseTimer = null;
+  }
+  dm.classList.remove("closing");
   dm.hidden = false;
   setForecastOpen(false);
   hideOverlay();
@@ -246,11 +252,21 @@ function openPanel(view?: string) {
 }
 function closePanel() {
   const dm = $("#dashMode");
-  if (dm) dm.hidden = true;
   panelView = "controls";
   try {
     setMapExpanded(false);
   } catch {}
+  if (!dm || dm.hidden) return;
+  // Symmetric fade-out (matches the opacity-only open animation); the
+  // element stays mounted until the animation ends. Reopening clears the
+  // timer above so a fast swipe/reopen never gets stuck hidden.
+  dm.classList.add("closing");
+  if (panelCloseTimer) clearTimeout(panelCloseTimer);
+  panelCloseTimer = setTimeout(() => {
+    panelCloseTimer = null;
+    dm.classList.remove("closing");
+    dm.hidden = true;
+  }, 170);
 }
 function renderView() {
   const off = serverMode === "off";
@@ -313,12 +329,21 @@ function applyPresenceUI(on) {
 // intercepted in the gesture handler below before onTouch is reached.)
 let overlayShown = false;
 let overlayTimer: ReturnType<typeof setTimeout> | null = null;
+let overlayHideTimer: ReturnType<typeof setTimeout> | null = null;
 function showOverlay() {
   lastLocalIntentAt = Date.now();
   setForecastOpen(false);
   overlayShown = true;
   const ov = $("#artOverlay");
-  if (ov) ov.hidden = false;
+  if (ov) {
+    if (overlayHideTimer) {
+      clearTimeout(overlayHideTimer);
+      overlayHideTimer = null;
+    }
+    ov.hidden = false;
+    // Next frame so the opacity/transform transition actually runs.
+    requestAnimationFrame(() => ov.classList.add("show"));
+  }
   try {
     renderCornerInfo(serverState);
   } catch {}
@@ -328,7 +353,14 @@ function hideOverlay() {
   overlayShown = false;
   lastArtTap = null; // a stale first tap must not pair with a later one
   const ov = $("#artOverlay");
-  if (ov) ov.hidden = true;
+  if (ov) {
+    ov.classList.remove("show");
+    if (overlayHideTimer) clearTimeout(overlayHideTimer);
+    overlayHideTimer = setTimeout(() => {
+      overlayHideTimer = null;
+      if (!overlayShown) ov.hidden = true;
+    }, 240);
+  }
   try {
     renderCornerInfo(serverState);
   } catch {}

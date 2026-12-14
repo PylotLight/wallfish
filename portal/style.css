@@ -261,7 +261,12 @@ main {
 #artOverlay {
   position: absolute;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translateX(-50%) translateY(8px) scale(0.98);
+  opacity: 0;
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s ease;
+  pointer-events: none;
   bottom: 54px;
   z-index: 4;
   display: flex;
@@ -270,6 +275,14 @@ main {
   gap: 12px;
   padding: 14px 18px;
   max-width: 94%;
+}
+#artOverlay.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0) scale(1);
+  pointer-events: auto;
+}
+body.lowfx #artOverlay {
+  transition-duration: 0.12s;
 }
 .quick-lights {
   display: flex;
@@ -489,7 +502,10 @@ main {
   box-shadow:
     0 18px 60px rgba(0, 0, 0, 0.55),
     inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  animation: sheetIn 0.22s ease;
+  /* Opacity-only on the glass element itself: animating transform here
+     forces a backdrop re-blur every frame (the visible panel-open jank).
+     The rise motion lives on inner content instead (see .panel-head). */
+  animation: fadeIn 0.18s ease;
   /* One glass layer for the whole swipe panel: dark enough for white text
      over bright art, translucent enough that the blurred art shows through. */
   background: linear-gradient(
@@ -1828,6 +1844,7 @@ webview.mapframe {
   padding: 16px 18px;
   animation: sheetIn 0.22s ease;
   /* Stronger than .glass: white text must stay readable over bright art. */
+  /* (sheetIn on these smaller sheets is fine at their size) */
   background: linear-gradient(
     180deg,
     rgba(9, 11, 16, 0.84),
@@ -1862,6 +1879,54 @@ webview.mapframe {
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes panelOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes riseIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+#dashMode.closing {
+  animation: panelOut 0.16s ease forwards;
+}
+#dashMode .panel-head {
+  animation: riseIn 0.22s ease;
+}
+/* Tab pages switch instantly on purpose: measured, a fade there costs
+   more dropped frames than it buys polish. */
+body.lowfx #dashMode,
+body.lowfx #dashMode .panel-head {
+  animation-duration: 0.12s;
+}
+@media (prefers-reduced-motion: reduce) {
+  #dashMode,
+  #dashMode .panel-head,
+  .sheet {
+    animation-duration: 0.01ms;
+  }
+  #artOverlay {
+    transition-duration: 0.01ms;
   }
 }
 .sheet-head {
