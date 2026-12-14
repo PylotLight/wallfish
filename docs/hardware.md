@@ -20,15 +20,24 @@ prices are AUD as quoted there (Dec 2026 snapshots) — re-check before buying.
 - **Bench checks on arrival:** Electron GPU accel on Mali-G52/Panfrost
   (try on, fall back `WALL_DISABLE_GPU=1`), PSS memory, thermals in the
   enclosure, Wi-Fi stability (2.4/5 GHz), `wlopm` blank/unblank support.
-- **Wi-Fi variant matters for WoWLAN:** Zero 3W batches ship either an
-  AP6212 (Broadcom/brcmfmac) or a newer AIC8800 (Wi-Fi 6, out-of-tree
-  driver) module — check with `lsmod | grep -E 'brcmfmac|8800'` /
-  `dmesg | grep -i wifi`. brcmfmac has cfg80211 WoWLAN support (needs DT
-  SDIO wakeup routing + firmware patterns; enable via
-  `iw phy0 wowlan enable magic-packet` or NetworkManager
-  `wifi.wake-on-wlan magic`), the AIC8800 driver path is much less certain.
-  Bench-test suspend→magic-packet wake before relying on it; fallbacks in
-  order: display-DPMS-off instead of suspend (~1–2 W idle), RTC alarm wake,
+- **3E vs 3W:** the suffix is Ethernet vs Wireless. ZERO 3E is the wired
+  board (Gigabit Ethernet + PoE header, microSD boot, no onboard Wi-Fi
+  story); ZERO 3W is the wireless board (optional onboard eMMC, optional
+  GPIO header). Our recorded SKU `RS107-D4E32H0W15` is a 3W (4 GB / 32 GB
+  eMMC / no GPIO). Tell-tale: an RJ45 jack + PoE pins = 3E; none = 3W.
+  It really matters: a 3E would make WoL trivial (`ethtool -s eth0 wol g`)
+  and single-cable PoE possible.
+- **Wi-Fi module revision (within 3W):** early 3W units ship an AP6212
+  (Broadcom/brcmfmac, Wi-Fi 5 class despite the Wi-Fi 6 marketing);
+  later units ship an AIC8800D80 (genuine Wi-Fi 6, out-of-tree `aic8800`
+  driver). Identify on the running board:
+  `cat /proc/device-tree/model; lsmod | grep -E 'brcmfmac|8800|aic'; iw phy0 wowlan show`.
+  brcmfmac has cfg80211 WoWLAN support (needs DT SDIO wakeup routing +
+  firmware patterns; enable via `iw phy0 wowlan enable magic-packet` or
+  NetworkManager `wifi.wake-on-wlan magic`); the AIC8800 driver path is
+  much less certain (`iw phy0 wowlan show` answers instantly). Bench-test
+  suspend→magic-packet wake before relying on it; fallbacks in order:
+  display-DPMS-off instead of suspend (~1–2 W idle), RTC alarm wake,
   Ethernet (USB-NIC WoL is unreliable), smart-plug power cycle.
 
 ## Display: 32″ touch IPS (lock-down shortlist, updated 2026-12-13)
