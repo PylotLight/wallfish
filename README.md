@@ -51,7 +51,7 @@
 - ✅ **Devices** — LIFX LAN protocol implemented in the portal (discovery, poll, power/brightness/temperature); generic MQTT switch/lock/climate tiles and scenes from `portal.json`
 - ✅ **News** — RSS ticker + notification tab; defaults to the Tech pack (Hacker News + Wccftech), fully editable feeds
 - ✅ **Mini-apps** (each gateable in Settings) — Notes with on-screen keyboard, Japanese kana/kanji study, Maps, AI search popup, Telegram/Discord chat, push-to-talk voice
-- ✅ **Updates** — in-app check/apply from a release manifest (SHA256-verified, your device registry is preserved), plus versioned install bundles
+- ✅ **Updates** — in-app check/apply from a release manifest (SHA256-verified, registry preserved): standalone binaries stage a new versioned release and restart into it; source installs copy files; Kubernetes installs update on the server. Plus versioned install bundles
 - ✅ **Electron kiosk shell** — fullscreen lockdown, display blanking on sleep, embedded-server fallback mode for standalone panels
 
 ## ⚡ Quick start
@@ -68,7 +68,9 @@ sudo ./install.sh      # /opt/wall-portal + systemd unit; state in /var/lib/wall
 # → http://<this-host>:8099
 ```
 
-Then edit `/opt/wall-portal/portal/portal.json` with your devices (your lights' IPs/serials), drop photos in `/var/lib/wall-portal/art`, and open the URL in a browser or point the Electron shell at it. Details: [`INSTALL.md`](INSTALL.md).
+Then edit `/opt/wall-portal/portal.json` with your devices (your lights' IPs/serials), drop photos in `/var/lib/wall-portal/art`, and open the URL in a browser or point the Electron shell at it. If the MQTT broker lives on another box, set `MQTT_HOST` in `/etc/wall-portal/env` (or Settings → System) — `localhost` on the panel is not the NAS. Details: [`INSTALL.md`](INSTALL.md) and [`docs/deployment.md`](docs/deployment.md).
+
+> A wall panel normally runs **only** the Electron shell pointed at this URL — the portal, registry and broker config live once on the NAS. Updates then have a single target.
 
 ### Option 2 — Run from source (Bun canary)
 
@@ -110,7 +112,7 @@ One server is authoritative for mode, presence and idle timing (ADR 0003); clien
 |---|---|
 | `portal/` | Server (`server.ts`) + glass web UI (`app.ts` transpiled at serve-time, `index.html`, `style.css`) + `portal.json` device registry (example values) |
 | `electron/` | Kiosk shell: fullscreen lockdown, display-power hooks, screenshot tour |
-| `packaging/` | systemd unit + `install.sh` for the Linux appliance package |
+| `packaging/` | systemd unit + `install.sh` (versioned releases, broker env file) for the Linux appliance package |
 | `scripts/` | `make-bundle.sh` (source bundle + update manifest), `package-linux.sh` (binary appliance tarball) |
 | `deploy/` | k3s test stack (`apply.sh` prefers your gitignored `portal/portal.local.json`) |
 | `docs/` | Architecture, design, hardware, roadmap, features, ADRs, research log |
@@ -140,12 +142,12 @@ Tagged releases (`vX.Y.Z`) are built by GitHub Actions: CI typechecks/formats/li
 ## 📚 Docs
 
 - [Architecture](docs/architecture.md) · [Design](docs/design.md) · [Features](docs/features.md) · [Roadmap](docs/roadmap.md)
-- [Hardware & products](docs/hardware.md) · [Surface Book test rig](docs/surface-book-test-rig.md)
+- [Hardware & products](docs/hardware.md) · [Surface Book test rig](docs/surface-book-test-rig.md) · [Deployment shapes](docs/deployment.md)
 - [Decisions (ADRs)](docs/decisions/) · [Research log](docs/research-log.md) · [Install](INSTALL.md)
 
 ## 📌 Status
 
-Working prototype, currently `v0.2.0`: the portal runs on a home k3s cluster driving two real LIFX lights, and the Electron shell is the test-rig display on a Surface Book 1. Calendar/camera/media integrations and the final Radxa + panel hardware pick are roadmap phases — see [`docs/roadmap.md`](docs/roadmap.md).
+Working prototype, currently `v0.2.4`: the portal runs on a home k3s cluster driving two real LIFX lights, and the Electron shell is the test-rig display on a Surface Book 1. Calendar/camera/media integrations and the final Radxa + panel hardware pick are roadmap phases — see [`docs/roadmap.md`](docs/roadmap.md).
 
 ## 🤝 Contributing
 

@@ -77,6 +77,7 @@ let win: BrowserWindow | null = null;
 let serverChild: ChildProcess | null = null;
 let lastMode: string | null = null;
 let blanked = false;
+let quitting = false;
 
 let hwBrightness = 100;
 function applyHwBrightness(target: number): void {
@@ -158,9 +159,16 @@ function startEmbeddedServer(): void {
       stdio: "inherit",
     });
   }
-  serverChild.on("exit", (code) =>
-    console.log(`[embedded] portal server exited (${code})`),
-  );
+  serverChild.on("exit", (code) => {
+    console.log(`[embedded] portal server exited (${code})`);
+    serverChild = null;
+    // A staged update exits cleanly so systemd can restart it; when the shell
+    // owns the child (embedded mode) it has to respawn instead.
+    if (CFG.embeddedServer && code === 0 && !quitting) {
+      console.log("[embedded] restarting portal server after update");
+      setTimeout(() => startEmbeddedServer(), 1000);
+    }
+  });
 }
 
 function applyMode(mode: string): void {
@@ -539,6 +547,7 @@ if (!gotLock) {
   });
 
   app.on("before-quit", () => {
+    quitting = true;
     try {
       globalShortcut.unregisterAll();
     } catch {

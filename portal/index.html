@@ -249,7 +249,8 @@
                 <input class="txt-input" id="setMqttHost" data-kbd placeholder="Broker host/IP e.g. 192.168.1.10">
                 <input class="txt-input num" id="setMqttPort" data-kbd inputmode="numeric" placeholder="1883">
               </div>
-              <p class="set-note">The cluster Mosquitto is at your cluster-node IP on port 1883 — unless your NAS runs its own broker, in which case use that IP. The server log line “MQTT problem” means it can't reach this host/port.</p>
+              <p class="set-note" id="setMqttStatus">—</p>
+              <p class="set-note">The broker must be reachable <b>from the portal host</b>, not from the screen you're touching. For the cluster Mosquitto use the cluster-node IP (192.168.1.10), not <code>localhost</code>; <code>ENOTFOUND</code> means the hostname doesn't resolve and <code>ECONNREFUSED</code> means the port is closed. An <code>MQTT_HOST</code> in the service environment overrides this field on restart.</p>
             </div>
             <div class="set-block">
               <span class="set-label">Updates</span>
@@ -431,6 +432,7 @@
         <button type="button" id="updateNowBtn">Update now</button>
         <button type="button" id="updateLaterBtn">Later</button>
       </div>
+      <div id="cmdToast" class="glass" hidden></div>
     </div>
     <div id="profileLine" class="muted"></div>
   </section>

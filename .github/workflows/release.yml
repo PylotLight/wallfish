@@ -4,7 +4,9 @@ name: Release
 #   - wall-portal-vX.Y.Z.tar.gz        source bundle (in-app updater payload)
 #   - wall-portal-vX.Y.Z-linux-x64.tar.gz / -linux-arm64.tar.gz
 #                                      appliance packages (binary + systemd)
-#   - manifest.json                    what Settings → Updates polls
+#   - manifest.json                    what Settings → Updates polls; includes
+#                                      per-arch binary URLs so compiled
+#                                      installs can stage their own update
 # Manual dispatch builds the same artifacts without publishing a release.
 
 on:
@@ -89,12 +91,20 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           TARBALL="wall-portal-v${VERSION}.tar.gz"
           SHA=$(sha256sum "dist/$TARBALL" | cut -d' ' -f1)
+          X64="wall-portal-v${VERSION}-linux-x64.tar.gz"
+          ARM64="wall-portal-v${VERSION}-linux-arm64.tar.gz"
+          X64_SHA=$(sha256sum "dist/$X64" | cut -d' ' -f1)
+          ARM64_SHA=$(sha256sum "dist/$ARM64" | cut -d' ' -f1)
           cat > dist/manifest.json <<EOF
           {
             "version": "${VERSION}",
             "tarball_url": "${TARBALL}",
             "sha256": "${SHA}",
-            "notes": "Wall Portal v${VERSION} — see INSTALL.md"
+            "notes": "Wall Portal v${VERSION} — see INSTALL.md",
+            "binaries": {
+              "x64": { "tarball_url": "${X64}", "sha256": "${X64_SHA}" },
+              "arm64": { "tarball_url": "${ARM64}", "sha256": "${ARM64_SHA}" }
+            }
           }
           EOF
           ls -la dist && cat dist/manifest.json

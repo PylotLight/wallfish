@@ -10,12 +10,17 @@
  * on-disk portal.json next to the source/executable overrides the bundled copy.
  */
 import {
+  chmodSync,
   cpSync,
   existsSync,
+  lstatSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   renameSync,
+  symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
@@ -38,6 +43,21 @@ const APP_DIR = nodePath.dirname(fileURLToPath(import.meta.url));
 // is /$bunfs/... there, so on-disk paths must be resolved separately (the
 // install dir's portal/ folder, found via cwd or the executable location).
 const IS_BINARY = APP_DIR.includes("$bunfs");
+// systemd-installed binary layout (see packaging/install.sh):
+//   <root>/releases/vX.Y.Z/{wall-portal,portal/}
+//   <root>/releases/current -> vX.Y.Z
+//   <root>/portal -> releases/current/portal
+//   <root>/portal.json           (device registry, preserved across updates)
+// The updater stages a new release here and flips `current`, then exits so
+// systemd restarts into it (a binary cannot overwrite itself in place).
+const INSTALL_ROOT = process.env.WALL_INSTALL_ROOT || process.cwd();
+const RELEASES_DIR = nodePath.join(INSTALL_ROOT, "releases");
+const CURRENT_LINK = nodePath.join(RELEASES_DIR, "current");
+const MANAGED =
+  process.env.WALL_MANAGED === "1" ||
+  (APP_DIR.startsWith("/app") &&
+    existsSync("/var/run/secrets/kubernetes.io/serviceaccount/token"));
+const INSTALL_KIND = IS_BINARY ? "binary" : MANAGED ? "kubernetes" : "source";
 function diskPortalDir(): string {
   const exeDir = nodePath.dirname(process.execPath);
   const cands = [
@@ -51,6 +71,8 @@ function diskPortalDir(): string {
     if (d.includes("$bunfs")) continue;
     try {
       if (
+        existsSync(nodePath.join(d, "app.ts")) ||
+        existsSync(nodePath.join(d, "index.html")) ||
         existsSync(nodePath.join(d, "portal.json")) ||
         existsSync(nodePath.join(d, "server.ts"))
       )
@@ -180,7 +202,12 @@ function logEvent(msg: string): void {
   if (events.length > 50) events.length = 50;
   console.log(`[${ts}] ${msg}`);
 }
+// Last MQTT error, surfaced through /api/state so the UI can say *why* the
+// broker is unreachable (ENOTFOUND host vs ECONNREFUSED) instead of just
+// "reconnecting" forever.
+let mqttLastError = "";
 function logMqttFail(e: unknown, topic: string): void {
+  mqttLastError = String((e as any)?.message || e);
   const now = Date.now() / 1000;
   if (now - lastMqttFailLog > 60) {
     lastMqttFailLog = now;
@@ -503,9 +530,13 @@ function mergeSettings(p: any): void {
   }
 }
 mergeSettings(persistedSettings.settings || {});
-// Persisted broker settings win over the launch environment.
-mqttHost = settings.mqtt_host;
-mqttPort = settings.mqtt_port;
+// An explicitly exported MQTT_HOST/MQTT_PORT wins over the persisted setting:
+// a systemd Environment= line (or a one-off `MQTT_HOST=... ./wall-portal`)
+// is a deliberate operator override, and it is what bites when a stale
+// saved "mosquitto" default silently shadows it. Settings changes made in
+// the UI still apply live for the rest of the process lifetime.
+mqttHost = process.env.MQTT_HOST?.trim() || settings.mqtt_host;
+mqttPort = Number(process.env.MQTT_PORT || settings.mqtt_port || 1883);
 if (persistedSettings.idle_seconds)
   settings.idle_seconds = Math.max(
     5,
@@ -633,6 +664,108 @@ const updateState: any = {
   applying: false,
   error: "",
 };
+function archTag(): string {
+  return process.arch === "x64"
+    ? "x64"
+    : process.arch === "arm64"
+      ? "arm64"
+      : "";
+}
+
+// Stage a new compiled release next to the running one and flip
+// releases/current. A running binary cannot replace its own read-only
+// $bunfs, but it *can* write a sibling directory; systemd (Restart=always)
+// then restarts into the new symlink.
+async function applyBinaryUpdate(man: any): Promise<Response> {
+  const arch = archTag();
+  if (!arch)
+    return jsonRes({
+      ok: false,
+      error: `binary self-update not supported on ${process.arch}`,
+    });
+  const bin = man?.binaries?.[arch];
+  if (!bin?.tarball_url)
+    return jsonRes({
+      ok: false,
+      install_kind: "binary",
+      error: `manifest has no binaries.${arch} entry — download wall-portal-v${man?.version ?? "X"}-linux-${arch}.tar.gz and run sudo ./install.sh`,
+    });
+  if (!existsSync(RELEASES_DIR) || !existsSync(CURRENT_LINK))
+    return jsonRes({
+      ok: false,
+      install_kind: "binary",
+      error:
+        "legacy flat install: run the packaged install.sh once to switch to the versioned releases/ layout; self-update works after that",
+    });
+  let curStat;
+  try {
+    curStat = lstatSync(CURRENT_LINK);
+  } catch {}
+  if (!curStat?.isSymbolicLink())
+    return jsonRes({
+      ok: false,
+      install_kind: "binary",
+      error: `${CURRENT_LINK} is not a symlink — reinstall with install.sh`,
+    });
+
+  const tarballUrl = new URL(
+    String(bin.tarball_url),
+    settings.update.manifest_url || undefined,
+  ).toString();
+  const buf = Buffer.from(await (await fetch(tarballUrl)).arrayBuffer());
+  if (bin.sha256) {
+    const digest = createHash("sha256").update(buf).digest("hex");
+    if (digest !== String(bin.sha256).toLowerCase())
+      throw new Error(`sha256 mismatch (${digest})`);
+  }
+  const dir = mkdtempSync(nodePath.join(tmpdir(), "wallportal-bin-"));
+  const tarPath = nodePath.join(dir, "release.tar.gz");
+  writeFileSync(tarPath, buf);
+  await execFileAsync("tar", ["-xzf", tarPath, "-C", dir]);
+  const pkg = readdirSync(dir).find(
+    (n) =>
+      n.startsWith("wall-portal-v") &&
+      existsSync(nodePath.join(dir, n, "wall-portal")),
+  );
+  if (!pkg) throw new Error("release tarball has no wall-portal binary");
+  const src = nodePath.join(dir, pkg);
+
+  // Never reuse a directory that might be the running release.
+  let dest = nodePath.join(RELEASES_DIR, `v${man.version}`);
+  for (let n = 2; existsSync(dest); n++)
+    dest = nodePath.join(RELEASES_DIR, `v${man.version}-${n}`);
+  mkdirSync(nodePath.join(dest, "portal"), { recursive: true });
+  cpSync(nodePath.join(src, "wall-portal"), nodePath.join(dest, "wall-portal"));
+  cpSync(nodePath.join(src, "portal"), nodePath.join(dest, "portal"), {
+    recursive: true,
+  });
+  chmodSync(nodePath.join(dest, "wall-portal"), 0o755);
+
+  const tmpLink = nodePath.join(RELEASES_DIR, `.current-${process.pid}`);
+  try {
+    unlinkSync(tmpLink);
+  } catch {}
+  symlinkSync(nodePath.relative(RELEASES_DIR, dest), tmpLink);
+  renameSync(tmpLink, CURRENT_LINK); // atomic POSIX rename over the old symlink
+
+  const underSystemd = Boolean(process.env.INVOCATION_ID);
+  logEvent(
+    `binary update staged: ${nodePath.relative(INSTALL_ROOT, dest)} -> releases/current${underSystemd ? " (restarting)" : ""}`,
+  );
+  updateState.applied_version = man.version;
+  if (underSystemd) setTimeout(() => process.exit(0), 1200);
+  return jsonRes({
+    ok: true,
+    install_kind: "binary",
+    staged: nodePath.relative(INSTALL_ROOT, dest),
+    restarted: underSystemd,
+    restart_required: !underSystemd,
+    note: underSystemd
+      ? "New release staged; the service is restarting into it."
+      : "New release staged. Restart the wall-portal process to run it.",
+  });
+}
+
 function compareVersions(a: string, b: string): number {
   const pa = String(a)
     .split(".")
@@ -885,6 +1018,7 @@ class Mqtt {
           if (pkt.type === 2 && this.connackResolve) {
             this.connected = true;
             this.lastPing = Date.now();
+            mqttLastError = "";
             this.subscribe();
             logEvent(
               `MQTT connected, subscribed to ${this.topics.length} topics`,
@@ -1864,9 +1998,10 @@ function publicState(): any {
     weather: weather.data,
     news: newsState.items,
     mqtt_connected: mqtt.connected,
+    mqtt_error: mqttLastError,
     art_interval_seconds: artIntervalSeconds,
     settings_writable: settingsWritable,
-    install_kind: IS_BINARY ? "binary" : "source",
+    install_kind: INSTALL_KIND,
     mqtt_host: mqttHost,
     mqtt_port: mqttPort,
     demo: DEMO,
@@ -1884,17 +2019,33 @@ const jsonRes = (obj: unknown) =>
   Response.json(obj, { headers: { "Cache-Control": "no-store" } });
 
 // ---------------------------------------------------------------------- HTTP
-const STATIC_FILES: Record<string, string> = {
-  "/": indexHtmlFile as unknown as string,
-  "/index.html": indexHtmlFile as unknown as string,
-  "/style.css": styleCssFile as unknown as string,
-};
+// Static UI comes from disk when present: that is what makes a copied
+// index.html/style.css take effect on a compiled install (the embedded copies
+// are frozen at build time). Falls back to the build-time files for a
+// bare binary with no portal/ directory next to it.
+function staticFile(p: string): string | null {
+  const name =
+    p === "/" || p === "/index.html"
+      ? "index.html"
+      : p === "/style.css"
+        ? "style.css"
+        : "";
+  if (!name) return null;
+  const disk = nodePath.join(DISK_PORTAL_DIR, name);
+  if (!disk.includes("$bunfs") && existsSync(disk)) return disk;
+  return (
+    (name === "index.html"
+      ? (indexHtmlFile as unknown as string)
+      : (styleCssFile as unknown as string)) || null
+  );
+}
 // Frontend is TypeScript: transpile once at startup from the app.ts sitting
 // next to this server file (source mode, cluster CM, and compiled-binary
 // installs all ship portal/ as a directory — see portal/package.json scripts).
 function loadAppJs(): string {
   const transpiler = new Bun.Transpiler({ loader: "ts", target: "browser" });
   const candidates = [
+    nodePath.join(DISK_PORTAL_DIR, "app.ts"),
     nodePath.join(APP_DIR, "app.ts"),
     nodePath.join(process.cwd(), "portal", "app.ts"),
     nodePath.join(process.cwd(), "app.ts"),
@@ -2161,31 +2312,48 @@ async function handlePost(path: string, req: Request): Promise<Response> {
     const dev = devices.get(String(data.id || ""));
     const on = Boolean(data.on);
     state.last_touch = Math.floor(Date.now() / 1000);
+    if (dev && dev.type === "lifx") {
+      // Only believe the bulb when it acknowledges: a fire-and-forget toggle
+      // made the UI look like it worked while the command went nowhere.
+      const ack = await lifxSetPower(dev, on, 400);
+      if (ack) {
+        dev.on = on;
+        state.version++;
+      }
+      publishAllState("light");
+      return jsonRes({
+        ok: ack,
+        id: dev.id,
+        on: dev.on,
+        error: ack
+          ? ""
+          : `no LIFX acknowledgement from ${dev.ip}:56700 — the portal host must be on the same LAN/VLAN as the bulb`,
+      });
+    }
     if (dev && dev.type !== "climate") {
       dev.on = on;
       state.version++;
     }
-    if (dev && dev.type === "lifx") {
-      logEvent(`device ${dev.id} (lifx) -> ${on ? "ON" : "OFF"}`);
-      void lifxSetPower(dev, on, 400);
-    } else if (dev && dev.command_topic) {
+    if (dev && dev.command_topic) {
       const payload = on ? dev.payload_on || "ON" : dev.payload_off || "OFF";
-      publish(dev.command_topic, payload);
+      const sent = publish(dev.command_topic, payload);
       logEvent(`device ${dev.id} command ${payload} -> ${dev.command_topic}`);
-    } else {
-      logEvent(`light ${data.id} -> ${on ? "ON" : "OFF"} (no device config)`);
       publishAllState("light");
+      return jsonRes({ ok: sent, id: dev.id, on: dev.on, via: "mqtt" });
     }
+    logEvent(`light ${data.id} -> ${on ? "ON" : "OFF"} (no device config)`);
+    publishAllState("light");
+    return jsonRes({ ok: false, error: "unknown device (not in portal.json)" });
   } else if (path === "/api/lifx") {
     const dev = devices.get(String(data.id || ""));
     const action = String(data.action || "power");
     state.last_touch = Math.floor(Date.now() / 1000);
-    state.version++;
     if (dev && dev.type === "lifx") {
+      let ack = false;
       if (action === "power") {
         const on = Boolean(data.on);
-        dev.on = on;
-        void lifxSetPower(dev, on, 400);
+        ack = await lifxSetPower(dev, on, 400);
+        if (ack) dev.on = on;
       } else if (
         action === "brightness" ||
         action === "temp" ||
@@ -2195,15 +2363,28 @@ async function handlePost(path: string, req: Request): Promise<Response> {
         const kelvin = data.kelvin ?? dev.kelvin ?? 2700;
         const hue = data.hue ?? dev.hue ?? 0;
         const sat = data.saturation_pct ?? dev.saturation_pct ?? 0;
-        dev.on = true;
-        dev.brightness_pct = bright;
-        dev.kelvin = kelvin;
-        void lifxSetColor(dev, hue, sat, bright, kelvin, 400);
+        ack = await lifxSetColor(dev, hue, sat, bright, kelvin, 400);
+        if (ack) {
+          dev.on = true;
+          dev.brightness_pct = bright;
+          dev.kelvin = kelvin;
+          dev.hue = hue;
+          dev.saturation_pct = sat;
+        }
       }
-      logEvent(`lifx api ${dev.id} action=${action}`);
-    } else {
-      logEvent(`lifx api: unknown/non-lifx device ${data.id}`);
+      if (ack) state.version++;
+      logEvent(`lifx api ${dev.id} action=${action} (ack=${ack})`);
+      publishAllState("lifx");
+      return jsonRes({
+        ok: ack,
+        id: dev.id,
+        error: ack
+          ? ""
+          : `no LIFX acknowledgement from ${dev.ip}:56700 — check LAN/VLAN reachability from this portal host`,
+      });
     }
+    logEvent(`lifx api: unknown/non-lifx device ${data.id}`);
+    return jsonRes({ ok: false, error: "unknown/non-lifx device" });
   } else if (path === "/api/scene") {
     const scene = (CONFIG.scenes || []).find(
       (s) => s.id === String(data.id || ""),
@@ -2382,15 +2563,27 @@ async function handlePost(path: string, req: Request): Promise<Response> {
         ok: false,
         error: "no update manifest/tarball configured",
       });
-    if (IS_BINARY) {
-      // A compiled binary cannot replace itself (its files live on a
-      // read-only virtual fs — every copy fails EROFS, hence "copied none").
-      // Point at the supported path instead of half-applying.
-      const msg =
-        "Binary install: self-update can't replace the running binary. Download the new linux tarball (wall-portal-vX-linux-<arch>.tar.gz) from GitHub Releases, run `sudo ./install.sh`, and restart the wall-portal service — registry and state are preserved.";
-      updateState.error = msg;
-      logEvent(`update refused on binary install: ${msg}`);
-      return jsonRes({ ok: false, error: msg, install_kind: "binary" });
+    if (IS_BINARY || MANAGED) {
+      updateState.applying = true;
+      try {
+        if (IS_BINARY) return await applyBinaryUpdate(man);
+        return jsonRes({
+          ok: false,
+          install_kind: "kubernetes",
+          error:
+            "Kubernetes-managed install: update on the server (git pull && ./deploy/apply.sh, or roll the new image/ConfigMap). The pod filesystem is read-only, so the in-app updater can't write it.",
+        });
+      } catch (e) {
+        updateState.error = String(e);
+        logEvent(`update failed: ${e}`);
+        return jsonRes({
+          ok: false,
+          error: String(e),
+          install_kind: INSTALL_KIND,
+        });
+      } finally {
+        updateState.applying = false;
+      }
     }
     updateState.applying = true;
     try {
@@ -2751,8 +2944,12 @@ const server = Bun.serve({
         });
       }
 
-      if (req.method === "GET" && STATIC_FILES[p]) {
-        return new Response(Bun.file(STATIC_FILES[p]));
+      if (
+        req.method === "GET" &&
+        (p === "/" || p === "/index.html" || p === "/style.css")
+      ) {
+        const fp = staticFile(p);
+        if (fp) return new Response(Bun.file(fp));
       }
       return new Response("not found", { status: 404 });
     } catch (e) {

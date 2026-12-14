@@ -1,6 +1,6 @@
 [Unit]
 Description=Wall Portal server (digital-art + home-automation wall panel)
-After=network-online.target mosquitto.service
+After=network-online.target
 Wants=network-online.target
 
 [Service]
@@ -8,14 +8,23 @@ Type=simple
 User=wallportal
 WorkingDirectory=/opt/wall-portal
 Environment=PORT=8099
+# Broker host/port can also be changed live in Settings → System. Values in
+# /etc/wall-portal/env win on restart (EnvironmentFile is read after the
+# Environment= lines below).
 Environment=MQTT_HOST=127.0.0.1
 Environment=MQTT_PORT=1883
 Environment=PORTAL_STATE_FILE=/var/lib/wall-portal/portal-state.json
 Environment=ART_DIR=/var/lib/wall-portal/art
+# Registry lives outside releases/ so updates never overwrite it.
+Environment=WALL_PORTAL_CONFIG=/opt/wall-portal/portal.json
+Environment=WALL_INSTALL_ROOT=/opt/wall-portal
+EnvironmentFile=-/etc/wall-portal/env
 # Persistent state (settings, favourites, notes) lives in the state dir:
 StateDirectory=wall-portal
-ExecStart=/opt/wall-portal/wall-portal
-Restart=on-failure
+# releases/current is flipped by the in-app updater; Restart=always makes the
+# process come back into the new release after it exits.
+ExecStart=/opt/wall-portal/releases/current/wall-portal
+Restart=always
 RestartSec=3
 
 [Install]

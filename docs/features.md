@@ -29,7 +29,7 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
 
 ## Controls
 
-- ✅ LIFX: power toggle, brightness slider, 2200/2700/4000K chips, live state
+- ✅ LIFX: power toggle, brightness slider, 2200/2700/4000K chips, live state; commands wait for the bulb's acknowledgement, so an unreachable/VLAN-isolated bulb reports “no response” instead of silently showing the wrong state
   poll (power/brightness/kelvin/label), boot-time unicast rediscovery
 - ✅ Generic MQTT switch/lock/climate tiles from the registry
 - 🧪 Thermostat demo tile (MQTT-fed pattern), living-temp sensor tile
@@ -51,7 +51,7 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
 
 ## Automation
 
-- ✅ MQTT device registry (`portal.json`): state/command topics per device
+- ✅ MQTT device registry (`portal.json`): state/command topics per device. Broker host/port editable in **Settings → System** (reconnects live; `MQTT_HOST`/`MQTT_PORT` env overrides on restart). State exposes the resolved host + last error (`ENOTFOUND` = bad hostname, `ECONNREFUSED` = port closed) in Settings and Notifications
 - ✅ Topic rules engine (e.g. presence AWAY → Living Room light off)
 - ✅ Presence input topic (`kiosk/presence/set`) + touch-implies-presence
 - 🔜 Real mmWave presence sensor (ESPHome) — phase 3
@@ -97,7 +97,7 @@ Patterns that recur across the best wall panels, mapped to our stack:
 
 ## Updates & install
 
-- ✅ In-app update check/apply: manifest URL → version compare → SHA256-verified bundle download → portal files replaced → restart required (banner *inside* the stage so it shows in fullscreen + Settings → Updates button). Source installs self-update; **binary installs refuse with instructions** (download the linux tarball + `install.sh`) instead of the old silent “copied none” EROFS failure. Binary installs read the on-disk `portal/portal.json` registry + persisted state from the install dir
+- ✅ In-app update check/apply: manifest URL → version compare → SHA256-verified download → restart (banner *inside* the stage so it shows in fullscreen + Settings → Updates button). **Standalone binary:** downloads the per-arch linux tarball, stages `releases/v<new>`, flips `releases/current`, service restarts into it (old release kept). **Source:** copies portal files (registry preserved). **Kubernetes:** refuses with “update on the server” because the pod is read-only — use `deploy/apply.sh`. Legacy flat binary installs migrate with one `install.sh`. UI files are served from disk, so asset updates take effect without rebuilding the binary. Deployment shapes: [`docs/deployment.md`](deployment.md)
 - ✅ `scripts/make-bundle.sh` → versioned tarball + `manifest.json` for new-device installs (`INSTALL.md`)
 - 🧪 TV detection: off-by-default TCP probe stub + auto-dim when enabled (parked — needs TV make/model/IP investigation, see architecture)
 

@@ -8,7 +8,8 @@
 #                          (app.ts must sit next to the working directory,
 #                          so the unit's WorkingDirectory is the install root)
 #   wall-portal.service    systemd unit (packaging/)
-#   install.sh             sudo installer (preserves registry + state)
+#   wall-portal.env.example  MQTT/other env overrides template
+#   install.sh             sudo installer (versioned releases, preserves registry + state)
 #   INSTALL.md, LICENSE
 #
 # Native arch by default. AOT cannot cross-compile: for arm64 run this on an
@@ -39,7 +40,7 @@ PKG="wall-portal-v${VERSION}-linux-${ARCH}"
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/$PKG/portal"
-cp -r packaging/wall-portal.service packaging/install.sh "$STAGE/$PKG/"
+cp -r packaging/wall-portal.service packaging/wall-portal.env.example packaging/install.sh "$STAGE/$PKG/"
 cp INSTALL.md LICENSE "$STAGE/$PKG/"
 for f in app.ts index.html style.css imports.d.ts portal.json package.json; do
   cp "portal/$f" "$STAGE/$PKG/portal/"

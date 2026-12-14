@@ -158,6 +158,25 @@ async function post(path, body) {
   }
 }
 
+// Transient message for a command the server rejected (e.g. a LIFX bulb that
+// didn't acknowledge). Kept inside the stage so it shows in fullscreen too.
+let cmdToastTimer: any = null;
+function flash(msg: string) {
+  const t = $("#cmdToast");
+  if (!t) return;
+  t.textContent = msg;
+  t.hidden = false;
+  if (cmdToastTimer) clearTimeout(cmdToastTimer);
+  cmdToastTimer = setTimeout(() => {
+    t.hidden = true;
+  }, 3200);
+}
+async function cmd(path, body) {
+  const r = await post(path, body);
+  if (r && r.ok === false) flash(r.error || "Command failed");
+  return r;
+}
+
 // Effective view: server off > art (server mode or #/art route) > dashboard page by route.
 function renderView() {
   const r = route();
@@ -285,7 +304,7 @@ function updateQuickLights(s) {
       b.addEventListener("click", async (ev) => {
         ev.stopPropagation();
         const cur = (serverState?.devices || []).find((x) => x.id === d.id);
-        await post("/api/light", { id: d.id, on: !(cur?.on === true) });
+        await cmd("/api/light", { id: d.id, on: !(cur?.on === true) });
         poll();
       });
       wrap.appendChild(b);
@@ -359,14 +378,20 @@ function buildTiles(s) {
           const cur = (serverState?.devices || []).find((x) => x.id === d.id);
           const next = !(cur?.on === true);
           div.classList.toggle("on", next);
-          await post("/api/light", { id: d.id, on: next });
+          const r = await cmd("/api/light", { id: d.id, on: next });
+          if (r && r.ok === false) {
+            // Revert the optimistic toggle; the bulb never acknowledged.
+            div.classList.toggle("on", cur?.on === true);
+            const st = div.querySelector(".tile-state");
+            if (st) st.textContent = "no response";
+          }
           poll();
         });
       div
         .querySelector("[data-lifx-bright]")!
         .addEventListener("change", async (ev) => {
           ev.stopPropagation();
-          await post("/api/lifx", {
+          await cmd("/api/lifx", {
             id: d.id,
             action: "brightness",
             brightness_pct: parseInt(ev.target.value, 10),
@@ -376,7 +401,7 @@ function buildTiles(s) {
       div.querySelectorAll<HTMLElement>("[data-lifx-temp]").forEach((btn) => {
         btn.addEventListener("click", async (ev) => {
           ev.stopPropagation();
-          await post("/api/lifx", {
+          await cmd("/api/lifx", {
             id: d.id,
             action: "temp",
             kelvin: parseInt(btn.dataset.lifxTemp || "2700", 10),
@@ -490,7 +515,14 @@ function renderStatus(s) {
   $("#statusPortal").innerHTML = rows([
     ["Mode", s.mode],
     ["Presence", s.presence ? "detected" : "none"],
-    ["MQTT broker", s.mqtt_connected ? "connected" : "reconnecting…"],
+    ["Portal", location.host],
+    [
+      "MQTT broker",
+      `${s.mqtt_host || "?"}:${s.mqtt_port || "?"} ${
+        s.mqtt_connected ? "connected" : `— ${s.mqtt_error || "reconnecting…"}`
+      }`,
+    ],
+    ["Install", s.install_kind || "source"],
     ["Idle → art", `${s.idle_seconds}s`],
     ["Uptime", fmtUptime(s.uptime_seconds)],
   ]);
@@ -1130,6 +1162,14 @@ function applyServerSettings(s) {
   if (st.update) setVal("#setUpdateUrl", st.update.manifest_url);
   setVal("#setMqttHost", st.mqtt_host);
   setVal("#setMqttPort", st.mqtt_port);
+  const mqSt = $("#setMqttStatus");
+  if (mqSt) {
+    mqSt.textContent = `Broker ${st.mqtt_host}:${st.mqtt_port} — ${
+      s.mqtt_connected
+        ? "connected"
+        : `not connected${s.mqtt_error ? `: ${s.mqtt_error}` : " (reconnecting…)"}`
+    }`;
+  }
   if (Array.isArray(st.art_favourites)) {
     artFavourites = new Set(st.art_favourites);
     for (const it of artItems) it.favourite = artFavourites.has(it.url);
@@ -1175,7 +1215,7 @@ function applyServerSettings(s) {
     ust.textContent = !upd.configured
       ? "No update source configured"
       : upd.available
-        ? `v${upd.latest.version} available${s.install_kind === "binary" ? " — binary install: download the linux tarball + install.sh (self-update can't replace the binary)" : ""}`
+        ? `v${upd.latest.version} available${s.install_kind === "kubernetes" ? " — update on the server (deploy/apply.sh); the panel pod can't self-update" : ""}`
         : upd.error
           ? `check failed: ${upd.error}`
           : upd.checked_at
@@ -1202,12 +1242,16 @@ async function applyPortalUpdate() {
   if (stEl) stEl.textContent = "Updating…";
   const r = await post("/api/update/apply", {});
   const msg = r?.ok
-    ? "Updated ✓ — restarting…"
+    ? r.restarted
+      ? "Updated ✓ — restarting…"
+      : r.restart_required
+        ? "Updated ✓ — restart the service to run it"
+        : "Updated ✓"
     : `Update failed: ${r?.error || r?.errors?.[0] || "see portal log"}`;
   if (t) t.textContent = msg;
   if (stEl) stEl.textContent = msg;
   for (const b of btns) b.disabled = false;
-  if (r?.ok) setTimeout(() => location.reload(), 3000);
+  if (r?.ok && r.restarted) setTimeout(() => location.reload(), 3000);
 }
 $("#updateNowBtn")?.addEventListener("click", applyPortalUpdate);
 $("#setUpdateApply")?.addEventListener("click", applyPortalUpdate);
@@ -1903,7 +1947,10 @@ function renderNotifications(s) {
         `v${s.update.latest?.version} available — see Settings → System`,
       ]);
     if (!s.mqtt_connected)
-      alerts.push(["MQTT", "Broker disconnected — reconnecting"]);
+      alerts.push([
+        "MQTT",
+        `Broker ${s.mqtt_host || ""}:${s.mqtt_port || ""} disconnected${s.mqtt_error ? ` — ${s.mqtt_error}` : " — reconnecting"}`,
+      ]);
     for (const d of s.devices || [])
       if (d.type === "lifx" && d.available === false)
         alerts.push(["Light", `${d.name} unreachable`]);
@@ -1991,7 +2038,7 @@ $("#sheetTiles")?.addEventListener("click", async (e) => {
   const tempBtn = e.target.closest("[data-sheet-temp]");
   const stepBtn = e.target.closest("[data-sheet-step]");
   if (tempBtn) {
-    await post("/api/lifx", {
+    await cmd("/api/lifx", {
       id: dev.id,
       action: "temp",
       kelvin: parseInt(tempBtn.dataset.sheetTemp, 10),
@@ -2007,7 +2054,7 @@ $("#sheetTiles")?.addEventListener("click", async (e) => {
     return;
   }
   if (e.target.closest(".sheet-main") && dev.type !== "climate") {
-    await post("/api/light", { id: dev.id, on: !(dev.on === true) });
+    await cmd("/api/light", { id: dev.id, on: !(dev.on === true) });
     poll();
   }
 });
@@ -2015,7 +2062,7 @@ $("#sheetTiles")?.addEventListener("change", async (e) => {
   const range = e.target.closest("[data-sheet-bright]");
   if (!range) return;
   const rowEl = range.closest("[data-sheet]");
-  await post("/api/lifx", {
+  await cmd("/api/lifx", {
     id: rowEl.dataset.sheet,
     action: "brightness",
     brightness_pct: parseInt(range.value, 10),

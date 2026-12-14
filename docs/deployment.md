@@ -1,0 +1,104 @@
+# Deployment shapes
+
+Short version: **run the portal once (NAS/cluster), make the panel a kiosk
+client, and let the device do only the things that physically need the
+device** — turning its monitor on/off and dimming it. Everything else
+(state, art, LIFX, MQTT, weather/news, notes, voice) runs on the portal.
+
+| Shape | Portal runs on | Update effort | Works offline | Best for |
+| --- | --- | --- | --- | --- |
+| **Thin client** (recommended) | NAS / k3s | one deploy on the NAS; panels pick it up on reload | no (cached art later) | wall panels with a NAS |
+| **Standalone** | the panel itself | in-app update on each panel (versioned releases) | yes | no NAS, isolated LAN, demo unit |
+| **Browser tab** | NAS | none | no | phone/laptop testing |
+
+A panel is not a second server. Running the portal on the panel duplicates
+state, doubles the LIFX/MQTT configuration, and is the reason device updates
+were painful.
+
+## What runs where
+
+| Piece | Host | Why |
+| --- | --- | --- |
+| Mode/presence/idle state machine | portal | one truth for every panel |
+| Art proxy/cache, online sources, AI | portal | bandwidth + always-on box |
+| LIFX discovery + commands (UDP 56700) | portal | unicast from the portal's LAN interface |
+| MQTT broker connection | portal | one client, one subscription set |
+| Weather/news, notes, chat, voice proxy | portal | shared across panels |
+| Kiosk window, watchdog, fullscreen | panel | display-side only |
+| Blank / unblank / dim (DPMS, wlopm, DDC/CI) | panel | only the device can do it |
+
+**LIFX:** the bulbs are driven by whichever portal serves the page. Page from
+`192.168.1.10:8099` → the NAS sends the UDP commands; page from
+`localhost:8099` → the panel's own portal does. "Lights found but controls do
+nothing" is almost always the *portal host* being unable to reach the bulb
+(different VLAN/guest Wi-Fi), not the touchscreen. The server now waits for
+the bulb's acknowledgement and returns `ok:false` with the bulb IP instead of
+silently pretending the toggle worked.
+
+**MQTT:** the broker host is resolved by the portal host. On a panel,
+`127.0.0.1` is the panel, not the NAS. Set `MQTT_HOST=192.168.1.10` (or
+Settings → System → MQTT broker). `getaddrinfo ENOTFOUND` means the hostname
+doesn't resolve (`mosquitto` is only a Kubernetes service name); 
+`ECONNREFUSED` means the name resolved but nothing listens on that port.
+
+## Thin client (default)
+
+1. On the NAS: deploy the portal (`./deploy/apply.sh`) and confirm
+   `http://192.168.1.10:8099/api/state`.
+2. On the panel: run the Electron shell pointed at it. No portal install, no
+   `portal.json`, no MQTT config on the device.
+
+```bash
+# panel shell (source checkout), X11 example
+PORTAL_URL=http://192.168.1.10:8099 \
+WALL_KIOSK=1 \
+WALL_BLANK_CMD='xset dpms force off' \
+WALL_UNBLANK_CMD='xset dpms force on' \
+WALL_DIM_CMD='ddcutil --display 1 setvcp 10 {value}' \
+bun run --cwd electron start
+```
+
+Useful display commands by session type:
+
+| Session | Blank / unblank | Dim |
+| --- | --- | --- |
+| X11 | `xset dpms force off` / `xset dpms force on` | `ddcutil setvcp 10 {value}` |
+| Wayland + Cage + `wlopm` | `wlopm --off '*'` / `wlopm --on '*'` | compositor-specific |
+| Signage panel that ignores DPMS | smart plug on the monitor PSU (auto-on at power) | `ddcutil setvcp 10 {value}` |
+
+The shell polls `/api/state` and runs these on the `off` transition; it also
+applies `display_brightness_pct` when the TV-dim rule fires. A plain Chromium
+kiosk (`chromium --kiosk --app=http://…`) renders fine but cannot blank the
+monitor by itself, so keep the shell (or a two-line agent) for the panel.
+
+## Standalone
+
+`sudo ./install.sh` creates a versioned layout:
+
+```
+/opt/wall-portal/
+  releases/vX.Y.Z/{wall-portal,portal/}
+  releases/current -> vX.Y.Z
+  portal -> releases/current/portal
+  portal.json                 # your registry, never overwritten
+/etc/wall-portal/env          # MQTT_HOST etc.
+/var/lib/wall-portal/         # settings, notes, art
+```
+
+The in-app updater downloads the matching `linux-<arch>` tarball from the
+release manifest, verifies its SHA256, stages a sibling release, flips
+`releases/current`, and exits; `Restart=always` brings the service back into
+the new release. The old release stays for rollback. Older flat installs
+(no `releases/`) need one `install.sh` run to migrate.
+
+## Update model by shape
+
+| Where | How |
+| --- | --- |
+| k3s / NAS | `git pull && ./deploy/apply.sh`, or roll a new image. In-app update deliberately refuses: the pod's ConfigMap is read-only. |
+| Standalone binary | Settings → Updates → **Update now** (versioned self-update above). |
+| Source checkout / dev | Settings → Updates copies `portal/` files and asks for a restart. |
+| Panel | Nothing. New UI/features arrive when the NAS is updated; only the shell itself changes rarely. |
+
+This is the point of the thin client: the thing you iterate on (the web UI
+and portal) has exactly one update target, not one per screen.
