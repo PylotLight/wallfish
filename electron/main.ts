@@ -13,8 +13,10 @@
  *
  * Deliberately NOT using Electron powerSaveBlocker: on Wayland its
  * prevent-app-suspension maps to a display idle inhibitor, which would
- * fight the portal's own off state. Display power is done via wlopm/xset
- * commands from config instead; OS suspend is disabled at the OS level.
+ * fight the portal's own off state. Display power/brightness use the
+ * auto-detected local tools (hyprctl/wlopm/xset, brightnessctl/ddcutil,
+ * or explicit WALL_*_CMD config) instead; OS suspend is disabled at the
+ * OS level.
  */
 import {
   app,
@@ -48,6 +50,7 @@ interface ShellConfig {
   blankCommand: string;
   unblankCommand: string;
   dimCommand: string;
+  backlightDevice: string;
   pollMs: number;
   embeddedServer: boolean;
   serverScript: string;
@@ -71,6 +74,8 @@ function loadConfig(): ShellConfig {
     blankCommand: process.env.WALL_BLANK_CMD || cfg.blankCommand || "",
     unblankCommand: process.env.WALL_UNBLANK_CMD || cfg.unblankCommand || "",
     dimCommand: process.env.WALL_DIM_CMD || cfg.dimCommand || "",
+    backlightDevice:
+      process.env.WALL_BACKLIGHT_DEVICE || cfg.backlightDevice || "",
     pollMs: Number(process.env.WALL_POLL_MS || cfg.pollMs || 2000),
     embeddedServer: process.env.WALL_EMBEDDED_SERVER === "1",
     serverScript:
@@ -173,24 +178,174 @@ let blanked = false;
 let quitting = false;
 
 let hwBrightness = 100;
-function applyHwBrightness(target: number): void {
-  // Hardware dimming (DDC) when configured; the renderer CSS-fallbacks otherwise
-  // (it checks window.__hwDim to avoid double-dimming).
-  if (!CFG.dimCommand || target === hwBrightness) return;
-  hwBrightness = target;
-  runCmd(CFG.dimCommand.replaceAll("{value}", String(target)), "dim");
+// ------------------------------------------------------------- display control
+// The server decides policy (mode off → blank; display_brightness_pct from
+// settings/TV rule); the shell executes locally. Explicit config commands
+// (WALL_BLANK_CMD/WALL_UNBLANK_CMD/WALL_DIM_CMD) always win. Otherwise tools
+// are auto-detected per environment:
+//   power:      Hyprland `hyprctl dispatch dpms` (Omarchy/Hyprland),
+//               wlroots/Cage `wlopm`, X11 `xset dpms force`
+//   brightness: `brightnessctl` on /sys/class/backlight (laptop/DSI panel),
+//               `ddcutil setvcp 10` (external HDMI/DP monitor, DDC/CI),
+//               else the renderer CSS-dims (window.__hwDim gate).
+function findOnPath(name: string): string | null {
+  for (const dir of (process.env.PATH || "").split(":")) {
+    if (!dir) continue;
+    const p = path.join(dir, name);
+    try {
+      fs.accessSync(p, fs.constants.X_OK);
+      return p;
+    } catch {}
+  }
+  return null;
+}
+function detectBacklightDevice(): string {
+  if (CFG.backlightDevice) return CFG.backlightDevice;
   try {
-    win?.webContents.executeJavaScript("window.__hwDim = true").catch(() => {});
+    return fs.readdirSync("/sys/class/backlight").sort()[0] || "";
+  } catch {
+    return "";
+  }
+}
+interface DisplayCaps {
+  brightnessMethod: string;
+  powerMethod: string;
+  backlightDevice: string;
+  configuredBlank: boolean;
+  configuredUnblank: boolean;
+  configuredDim: boolean;
+}
+let cachedCaps: DisplayCaps | null = null;
+function displayCaps(): DisplayCaps {
+  if (cachedCaps) return cachedCaps;
+  const wayland = Boolean(process.env.WAYLAND_DISPLAY);
+  const hypr =
+    Boolean(process.env.HYPRLAND_INSTANCE_SIGNATURE) ||
+    Boolean(wayland && findOnPath("hyprctl"));
+  let powerMethod = "none";
+  if (CFG.blankCommand || CFG.unblankCommand) powerMethod = "configured";
+  else if (hypr && findOnPath("hyprctl")) powerMethod = "hyprctl";
+  else if (wayland && findOnPath("wlopm")) powerMethod = "wlopm";
+  else if (process.env.DISPLAY && findOnPath("xset")) powerMethod = "xset";
+  const device = detectBacklightDevice();
+  let brightnessMethod = "css";
+  if (CFG.dimCommand) brightnessMethod = "configured";
+  else if (device && findOnPath("brightnessctl"))
+    brightnessMethod = "brightnessctl";
+  else if (findOnPath("ddcutil")) brightnessMethod = "ddcutil";
+  cachedCaps = {
+    brightnessMethod,
+    powerMethod,
+    backlightDevice: device,
+    configuredBlank: Boolean(CFG.blankCommand),
+    configuredUnblank: Boolean(CFG.unblankCommand),
+    configuredDim: Boolean(CFG.dimCommand),
+  };
+  console.log(
+    `[display] caps: brightness=${brightnessMethod}${device ? ` (${device})` : ""} power=${powerMethod}`,
+  );
+  return cachedCaps;
+}
+function runShellCmd(cmd: string, label: string): Promise<boolean> {
+  if (!cmd) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    exec(cmd, { timeout: 8000 }, (err) => {
+      console.log(
+        `[display] ${label}: ${cmd}${err ? ` -> FAILED ${err.message}` : " -> ok"}`,
+      );
+      resolve(!err);
+    });
+  });
+}
+async function runDisplayArgv(argv: string[]): Promise<boolean> {
+  try {
+    await execFileAsync(argv[0], argv.slice(1), { timeout: 8000 });
+    return true;
+  } catch (e: any) {
+    console.log(`[display] ${argv.join(" ")} -> FAILED ${e.message}`);
+    return false;
+  }
+}
+let lastBrightnessApplied: any = null;
+let lastPowerApplied: any = null;
+function notifyDisplayApplied(kind: string, info: any): void {
+  // Cached too: an apply that beats the renderer's listener registration
+  // (common at boot with a persisted brightness) is picked up via the
+  // display-state query instead of being lost.
+  if (kind === "applied") lastBrightnessApplied = info;
+  else if (kind === "power") lastPowerApplied = info;
+  try {
+    win?.webContents.send(`wall-display-${kind}`, info);
   } catch {}
 }
-
-function runCmd(cmd: string, label: string): void {
-  if (!cmd) return;
-  exec(cmd, { timeout: 5000 }, (err) => {
-    console.log(
-      `[display] ${label}: ${cmd}${err ? ` -> FAILED ${err.message}` : " -> ok"}`,
+async function applyHwBrightness(target: number): Promise<void> {
+  // Attempt once per change; the renderer CSS-fallbacks when this reports
+  // failure (window.__hwDim gate prevents double-dimming on success).
+  if (target === hwBrightness) return;
+  hwBrightness = target;
+  const caps = displayCaps();
+  let ok = false;
+  if (caps.brightnessMethod === "configured") {
+    ok = await runShellCmd(
+      CFG.dimCommand.replaceAll("{value}", String(target)),
+      "dim",
     );
+  } else if (caps.brightnessMethod === "brightnessctl") {
+    ok = await runDisplayArgv([
+      "brightnessctl",
+      "-d",
+      caps.backlightDevice,
+      "s",
+      `${target}%`,
+    ]);
+  } else if (caps.brightnessMethod === "ddcutil") {
+    ok = await runDisplayArgv([
+      "ddcutil",
+      "--display",
+      "1",
+      "setvcp",
+      "10",
+      String(target),
+    ]);
+  }
+  console.log(
+    `[display] brightness ${target}% via ${caps.brightnessMethod} -> ${ok ? "ok" : "FAILED/none (CSS fallback)"}`,
+  );
+  try {
+    win?.webContents
+      .executeJavaScript(`window.__hwDim = ${ok}`)
+      .catch(() => {});
+  } catch {}
+  notifyDisplayApplied("applied", {
+    brightness_pct: target,
+    ok,
+    method: caps.brightnessMethod,
   });
+}
+async function applyHwPower(off: boolean): Promise<void> {
+  const caps = displayCaps();
+  let ok = false;
+  if (caps.powerMethod === "configured") {
+    ok = await runShellCmd(
+      off ? CFG.blankCommand : CFG.unblankCommand,
+      off ? "blank" : "unblank",
+    );
+  } else if (caps.powerMethod === "hyprctl") {
+    ok = await runDisplayArgv([
+      "hyprctl",
+      "dispatch",
+      "dpms",
+      off ? "off" : "on",
+    ]);
+  } else if (caps.powerMethod === "wlopm") {
+    ok = await runDisplayArgv(["wlopm", off ? "--off" : "--on", "*"]);
+  } else if (caps.powerMethod === "xset") {
+    ok = await runDisplayArgv(["xset", "dpms", "force", off ? "off" : "on"]);
+  }
+  console.log(
+    `[display] power ${off ? "off" : "on"} via ${caps.powerMethod} -> ${ok ? "ok" : "FAILED/none"}`,
+  );
+  notifyDisplayApplied("power", { on: !off, ok, method: caps.powerMethod });
 }
 
 function portalLoadUrl(): string {
@@ -210,11 +365,17 @@ function portalOrigin(): string | null {
     return null;
   }
 }
+// API base = origin only: PORTAL_URL may carry a ?kiosk=1 query (added by
+// portalLoadUrl for the page load), which must not leak into API paths
+// like "?kiosk=1/api/display".
+function portalBase(): string {
+  return portalOrigin() || CFG.portalUrl.replace(/\/$/, "");
+}
 
 async function waitForPortal(tries = 60): Promise<boolean> {
   for (let i = 0; i < tries; i++) {
     try {
-      const r = await fetch(`${CFG.portalUrl.replace(/\/$/, "")}/api/state`);
+      const r = await fetch(`${portalBase()}/api/state`);
       if (r.ok) return true;
     } catch {
       /* not up yet */
@@ -269,17 +430,17 @@ function applyMode(mode: string): void {
   console.log(`[portal] mode ${lastMode} -> ${mode}`);
   if (mode === "off" && !blanked) {
     blanked = true;
-    runCmd(CFG.blankCommand, "blank");
+    void applyHwPower(true);
   } else if (mode !== "off" && blanked) {
     blanked = false;
-    runCmd(CFG.unblankCommand, "unblank");
+    void applyHwPower(false);
   }
   lastMode = mode;
 }
 
 function startModePoll(): void {
   let statePath = "/api/display";
-  const base = CFG.portalUrl.replace(/\/$/, "");
+  const base = portalBase();
   const tick = async () => {
     try {
       const signal = AbortSignal.timeout(4000);
@@ -292,7 +453,7 @@ function startModePoll(): void {
         const s = await r.json();
         if (s && typeof s.mode === "string") applyMode(s.mode);
         if (s && typeof s.display_brightness_pct === "number")
-          applyHwBrightness(s.display_brightness_pct);
+          void applyHwBrightness(s.display_brightness_pct);
       }
     } catch {
       /* portal briefly down; load watchdog handles the UI side */
@@ -655,6 +816,12 @@ function registerReady(): void {
     // feedback (previously the shell only checked in the background, so
     // "Check now" appeared to do nothing for the panel app itself).
     ipcMain.handle("app-version", () => app.getVersion());
+    ipcMain.handle("display-caps", () => displayCaps());
+    ipcMain.handle("display-state", () => ({
+      caps: displayCaps(),
+      brightness: lastBrightnessApplied,
+      power: lastPowerApplied,
+    }));
     ipcMain.on("wall-shell-update-check", async () => {
       const result = await shellCheckForUpdate();
       if (win && !win.isDestroyed())
@@ -668,7 +835,7 @@ function registerReady(): void {
     ipcMain.on("wall-touch", (_e, source) => {
       if (blanked) {
         blanked = false;
-        runCmd(CFG.unblankCommand, "unblank(touch)");
+        void applyHwPower(false);
       }
       console.log(`[touch] ${source}`);
     });

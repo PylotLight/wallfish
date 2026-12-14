@@ -1046,6 +1046,12 @@ $("#setRemotePassword")?.addEventListener("change", async (e: any) => {
   e.target.value = "";
   poll();
 });
+$("#setBrightness")?.addEventListener("change", async (e: any) => {
+  await postSettings({
+    display_brightness_pct: parseInt(e.target.value, 10),
+  });
+  poll();
+});
 const saveMqtt = () =>
   postSettings({
     mqtt_host: $("#setMqttHost").value.trim() || "127.0.0.1",
@@ -1096,6 +1102,42 @@ try {
           void post("/api/shell/info", { version: v });
       })
       .catch(() => {});
+    // Display hardware caps (brightnessctl/ddcutil/hyprctl/wlopm/css) +
+    // applied results, so Settings/Remote can show what's really driving
+    // this screen.
+    api
+      .displayState?.()
+      .then((st: any) => {
+        if (!st) return;
+        if (st.caps) void post("/api/display/info", st.caps);
+        if (st.brightness)
+          void post("/api/display/info", {
+            method: st.brightness.method,
+            brightness_pct: st.brightness.brightness_pct,
+            ok: st.brightness.ok,
+          });
+        if (st.power)
+          void post("/api/display/info", {
+            method: st.power.method,
+            on: st.power.on,
+            ok: st.power.ok,
+          });
+      })
+      .catch(() => {});
+    api.onDisplayApplied?.((info: any) => {
+      void post("/api/display/info", {
+        method: info.method,
+        brightness_pct: info.brightness_pct,
+        ok: info.ok,
+      });
+    });
+    api.onDisplayPower?.((info: any) => {
+      void post("/api/display/info", {
+        method: info.method,
+        on: info.on,
+        ok: info.ok,
+      });
+    });
     const row = $("#setShellUpdate");
     if (row) row.hidden = false;
   } else {
@@ -1847,6 +1889,26 @@ function applyServerSettings(s) {
     rpInput.placeholder = st.remote_password_configured
       ? "Remote password configured ✓ (type to change, clear to remove)"
       : "Optional — gates ?remote=1 login";
+  const brSlider = $("#setBrightness");
+  if (
+    brSlider &&
+    focused !== brSlider &&
+    st.display_brightness_pct !== undefined
+  )
+    brSlider.value = String(st.display_brightness_pct);
+  const brNote = $("#setBrightnessNote");
+  if (brNote) {
+    const hw = s.display_hw || {};
+    const method = hw.brightness_method || "";
+    brNote.textContent =
+      method && method !== "css"
+        ? `Hardware brightness via ${method}${hw.backlight_device ? ` (${hw.backlight_device})` : ""}${
+            hw.brightness_applied === false
+              ? " — last command failed, CSS dimming is covering"
+              : ""
+          }. Screen power: ${hw.power_method || "—"}. TV-on auto-dim (below) overrides while the TV is on.`
+        : `No hardware brightness control detected on this device — software (CSS) dimming. Install brightnessctl (internal panel) or ddcutil (HDMI monitor) on the panel device, or set a dim command in the shell config. Screen power: ${hw.power_method || "—"}.`;
+  }
   setVal("#setMqttHost", st.mqtt_host);
   setVal("#setMqttPort", st.mqtt_port);
   const mqSt = $("#setMqttStatus");
@@ -2025,6 +2087,12 @@ function initRemote() {
       poll();
     }),
   );
+  $("#remoteBrightness")?.addEventListener("change", async (e: any) => {
+    await postSettings({
+      display_brightness_pct: parseInt(e.target.value, 10),
+    });
+    poll();
+  });
   $("#remoteArtInterval")?.addEventListener("change", async (e: any) => {
     await post("/api/art-interval", {
       seconds: parseInt(e.target.value, 10),
@@ -2179,6 +2247,21 @@ function renderRemote(s: any) {
         : s.mode === "dashboard"
           ? "Panel is showing Controls."
           : "Panel is showing artwork.";
+  const brSlider = $("#remoteBrightness");
+  if (
+    brSlider &&
+    document.activeElement !== brSlider &&
+    s.settings?.display_brightness_pct !== undefined
+  )
+    brSlider.value = String(s.settings.display_brightness_pct);
+  const dispLine = $("#remoteDisplayLine");
+  if (dispLine) {
+    const hw = s.display_hw || {};
+    dispLine.textContent =
+      hw.power_method && hw.power_method !== "none"
+        ? `Panel hardware: brightness via ${hw.brightness_method || "—"}, screen power via ${hw.power_method} (Off really blanks the screen).`
+        : "This panel has no hardware display control — Off/brightness use software dimming/blank only (browser mode).";
+  }
   renderRemoteDevices(s);
   const reserve = s.art_reservoir;
   const artLine = $("#remoteArtLine");
@@ -3602,6 +3685,7 @@ function organizeSettingsTabs() {
   const groups = {
     display: [
       "#setIdle",
+      "#setBrightness",
       "#setMat",
       "#setOsk",
       "#setWeather",

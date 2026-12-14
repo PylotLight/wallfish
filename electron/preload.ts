@@ -34,6 +34,29 @@ contextBridge.exposeInMainWorld("kioskAPI", {
   checkShellUpdate(): void {
     ipcRenderer.send("wall-shell-update-check");
   },
+  // Display control capabilities (auto-detected in the shell): which tool
+  // drives brightness/power on this device. Renderer reports these to the
+  // portal (display_hw) and the shell reports each applied result back.
+  displayCaps(): Promise<{
+    brightnessMethod: string;
+    powerMethod: string;
+    backlightDevice: string;
+  }> {
+    return ipcRenderer.invoke("display-caps");
+  },
+  displayState(): Promise<any> {
+    return ipcRenderer.invoke("display-state");
+  },
+  onDisplayApplied(
+    cb: (info: { brightness_pct: number; ok: boolean; method: string }) => void,
+  ): void {
+    ipcRenderer.on("wall-display-applied", (_e, info) => cb(info));
+  },
+  onDisplayPower(
+    cb: (info: { on: boolean; ok: boolean; method: string }) => void,
+  ): void {
+    ipcRenderer.on("wall-display-power", (_e, info) => cb(info));
+  },
   onShellUpdateCheck(
     cb: (info: {
       current: string;

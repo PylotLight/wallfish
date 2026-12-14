@@ -138,6 +138,11 @@
                 <option value="600">10min</option>
               </select>
             </label>
+            <div class="set-block">
+              <span class="set-label">Display brightness (panel screen)</span>
+              <input type="range" id="setBrightness" min="10" max="100" step="1" value="100" aria-label="Display brightness percent">
+              <p class="set-note" id="setBrightnessNote">—</p>
+            </div>
             <label class="set-row"><span>Artwork mat (passe-partout)</span>
               <input type="checkbox" id="setMat">
             </label>
@@ -547,6 +552,10 @@
         <button type="button" data-remote-mode="off">Off</button>
       </div>
       <p id="remoteModeLine" class="muted">—</p>
+      <label class="remote-field">Brightness
+        <input type="range" id="remoteBrightness" min="10" max="100" step="1" value="100">
+      </label>
+      <p id="remoteDisplayLine" class="muted">—</p>
     </section>
 
     <section class="remote-card">

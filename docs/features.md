@@ -14,6 +14,7 @@ Status key: ✅ implemented & tested · 🧪 implemented, demo data · 🔜 plan
 - ✅ Corner glance at rest (bottom-left): lights-on count + per-aircon indoor temp/mode chips on dark glass; tap opens Controls. No presence labels on the panel
 - ✅ Panel-only mode in Electron or with `?kiosk=1` (harness chrome hidden)
 - ✅ Remote console at `?remote=1` (phone/laptop): display mode, device toggles, artwork controls and portal + panel-app updates without touching the panel — optional password login (Settings → System or `WALL_REMOTE_PASSWORD`, HttpOnly cookie) gates the console's privileged actions; panel-app update check/restart is bridged through the portal
+- ✅ Real display control from the panel app: auto-detected `hyprctl` dpms (Hyprland/Omarchy) / `wlopm` (Cage) / `xset` power and `brightnessctl` (internal backlight) / `ddcutil` (HDMI) brightness with CSS fallback; Off really blanks the screen, touch/remote wakes it, manual brightness setting + TV auto-dim, detected method + applied results reported (`display_hw`) to Settings/Remote
 
 ## Art & overlays
 

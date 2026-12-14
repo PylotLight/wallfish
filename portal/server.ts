@@ -213,6 +213,7 @@ const DEMO_POST_ALLOW = new Set([
   "/api/auth/logout",
   "/api/shell/info",
   "/api/shell-update/result",
+  "/api/display/info",
 ]);
 
 const events: string[] = [];
@@ -331,6 +332,7 @@ interface Settings {
   };
   update: { manifest_url: string };
   remote_password: string;
+  display_brightness_pct: number;
   art_online: {
     enabled: boolean;
     providers: string[];
@@ -413,6 +415,7 @@ const settings: Settings = {
   tv: { enabled: false, ip: "", mac: "", port: 8001, dim_pct: 35 },
   update: { manifest_url: DEFAULT_MANIFEST_URL },
   remote_password: "",
+  display_brightness_pct: 100,
   art_online: {
     enabled: true,
     providers: ["picsum", "wikimedia", "wallhaven"],
@@ -569,6 +572,13 @@ function mergeSettings(p: any): void {
   // field's change event) clears it. Env WALL_REMOTE_PASSWORD overrides.
   if (typeof p.remote_password === "string")
     settings.remote_password = p.remote_password.trim().slice(0, 200);
+  if (p.display_brightness_pct !== undefined)
+    settings.display_brightness_pct = clamp(
+      p.display_brightness_pct,
+      5,
+      100,
+      settings.display_brightness_pct,
+    );
   if (typeof p.mqtt_host === "string" && p.mqtt_host.trim())
     settings.mqtt_host = p.mqtt_host.trim().slice(0, 64);
   if (p.mqtt_port !== undefined)
@@ -2439,6 +2449,7 @@ function publicState(): any {
     display_brightness_pct: displayBrightness(),
     update: updateState,
     shell_update: shellUpdateState,
+    display_hw: displayHwState,
     art_reservoir: {
       unseen: reservoirUnseenCount(),
       total: artReservoir.length,
@@ -2453,8 +2464,34 @@ const jsonRes = (obj: unknown) =>
   Response.json(obj, { headers: { "Cache-Control": "no-store" } });
 
 function displayBrightness() {
-  return settings.tv.enabled && tvOn === true ? settings.tv.dim_pct : 100;
+  // TV-on auto-dim wins while the TV is on; otherwise the manual setting.
+  return settings.tv.enabled && tvOn === true
+    ? settings.tv.dim_pct
+    : settings.display_brightness_pct;
 }
+// Hardware display state as reported by the panel shell (which tool drives
+// brightness/power on that device + last applied results). Shown in
+// Settings/Remote so it's obvious whether control is real hardware or the
+// CSS fallback. Updated via /api/display/info (panel renderer only).
+const displayHwState: {
+  reported_at: number;
+  brightness_method: string;
+  power_method: string;
+  backlight_device: string;
+  brightness_pct: number;
+  brightness_applied: boolean | null;
+  power_on: boolean | null;
+  power_applied: boolean | null;
+} = {
+  reported_at: 0,
+  brightness_method: "",
+  power_method: "",
+  backlight_device: "",
+  brightness_pct: 100,
+  brightness_applied: null,
+  power_on: null,
+  power_applied: null,
+};
 
 // Only project fields used by the panel; upstream responses contain file paths,
 // indexer details and failure diagnostics.
@@ -3372,6 +3409,34 @@ async function handlePost(path: string, req: Request): Promise<Response> {
       logEvent(
         `shell update check (from panel): ${shellUpdateState.last_result}${shellUpdateState.last_version ? " v" + shellUpdateState.last_version : ""}`,
       );
+    return jsonRes({ ok: true });
+  } else if (path === "/api/display/info") {
+    // Panel renderer reports shell display caps + applied results (merged:
+    // caps arrive once at load, applied results on each brightness/power
+    // change).
+    const str = (k: string, max = 64) =>
+      typeof data[k] === "string" ? String(data[k]).slice(0, max) : null;
+    const bMethod = str("brightness_method") ?? str("brightnessMethod");
+    const pMethod = str("power_method") ?? str("powerMethod");
+    const device = str("backlight_device") ?? str("backlightDevice");
+    if (bMethod) displayHwState.brightness_method = bMethod;
+    if (pMethod) displayHwState.power_method = pMethod;
+    if (device !== null) displayHwState.backlight_device = device;
+    if (typeof data.method === "string" && "brightness_pct" in data)
+      displayHwState.brightness_method = String(data.method).slice(0, 64);
+    if (typeof data.method === "string" && "on" in data)
+      displayHwState.power_method = String(data.method).slice(0, 64);
+    if (Number.isFinite(Number(data.brightness_pct)))
+      displayHwState.brightness_pct = Math.max(
+        0,
+        Math.min(100, Number(data.brightness_pct)),
+      );
+    if (typeof data.ok === "boolean" && "brightness_pct" in data)
+      displayHwState.brightness_applied = data.ok;
+    if (typeof data.on === "boolean") displayHwState.power_on = data.on;
+    if (typeof data.ok === "boolean" && "on" in data)
+      displayHwState.power_applied = data.ok;
+    displayHwState.reported_at = Math.floor(Date.now() / 1000);
     return jsonRes({ ok: true });
   } else if (path === "/api/remote/shell-update/check") {
     const gate = remoteGate(req);

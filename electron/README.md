@@ -53,21 +53,29 @@ plan a weekly Electron restart (timer below) to bound renderer growth.
 |---|---|---|
 | `portalUrl` / `PORTAL_URL` | `http://127.0.0.1:8099` | Portal server base URL |
 | `kiosk` / `WALL_KIOSK=0` | on | Fullscreen kiosk window + shortcut swallow |
-| `blankCommand` / `WALL_BLANK_CMD` | empty | Run when portal mode becomes `off` |
-| `unblankCommand` / `WALL_UNBLANK_CMD` | empty | Run when mode leaves `off` (and on touch) |
+| `blankCommand` / `WALL_BLANK_CMD` | empty → auto-detect | Run when portal mode becomes `off` |
+| `unblankCommand` / `WALL_UNBLANK_CMD` | empty → auto-detect | Run when mode leaves `off` (and on touch) |
 | `pollMs` / `WALL_POLL_MS` | 2000 | Mode poll interval |
-| `dimCommand` / `WALL_DIM_CMD` | empty | Hardware brightness template, `{value}` = 5–100 (e.g. `ddcutil setvcp 10 {value}`); when unset the renderer CSS-dims instead |
+| `dimCommand` / `WALL_DIM_CMD` | empty → auto-detect | Hardware brightness template, `{value}` = 5–100 (e.g. `ddcutil setvcp 10 {value}`); when unset the shell auto-detects `brightnessctl`/`ddcutil`, else the renderer CSS-dims |
+| `backlightDevice` / `WALL_BACKLIGHT_DEVICE` | first `/sys/class/backlight` entry | Backlight device for auto brightnessctl (e.g. `intel_backlight`) |
 
 **Display control is split**: the *server* decides policy (mode off → blank;
 TV-on → `display_brightness_pct` from settings), the *shell* executes it
 locally. The server never needs to run on the panel for this — it only
 publishes state; Electron polls it and runs the local commands. Touch
 wakes instantly via the preload IPC bridge (unblank without a server
-round-trip). Per-environment commands:
+round-trip). With no explicit commands configured the shell auto-detects:
+Hyprland (`hyprctl dispatch dpms`) → wlroots/Cage (`wlopm`) → X11
+(`xset dpms`) for power, and `brightnessctl` (internal backlight) →
+`ddcutil setvcp 10` (external monitor) → CSS filter for brightness. The
+detected methods + last applied results are reported to the portal
+(`display_hw` in `/api/state`) and shown in Settings/Remote. Explicit
+commands always win. Per-environment equivalents:
 
 | Environment | Blank | Unblank | Dim |
 |---|---|---|---|
-| Cage/wlroots | `wlopm --off '*'` | `wlopm --on '*'` | `ddcutil setvcp 10 {value}` (needs DDC/CI + i2c perms) |
+| Hyprland (Omarchy) | `hyprctl dispatch dpms off` | `hyprctl dispatch dpms on` | `brightnessctl -d <device> s {value}%` (internal panel) |
+| Cage/wlroots | `wlopm --off '*'` | `wlopm --on '*'` | `brightnessctl` (DSI/internal) or `ddcutil setvcp 10 {value}` (HDMI, needs DDC/CI + i2c perms) |
 | X11 | `xset dpms force off` | `xset dpms force on` | same ddcutil |
 | GNOME/Wayland | `gdbus call --session --dest org.gnome.ScreenSaver --object-path /org/gnome/ScreenSaver --method org.gnome.ScreenSaver.SetActive true` | `… SetActive false` | CSS fallback (Mutter has no wlopm/DDC path without ddcutil) |
 | Browser-only | — (page can only go black via off-mode CSS) | — | CSS filter |

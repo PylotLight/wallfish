@@ -134,6 +134,18 @@ normal settings UI in that same browser tab.
   wall screen's shell checks/downloads in the background and reports back;
   *Restart panel app* here applies it when ready. Works even while nobody
   is standing at the panel.
+- **Real display control:** the panel app (Electron shell) auto-detects
+  local tools — Hyprland `hyprctl dispatch dpms` (Surface Book/Omarchy),
+  Cage/wlroots `wlopm`, X11 `xset` for power; `brightnessctl` for internal
+  backlights (laptop/DSI) or `ddcutil` (VCP 10) for HDMI monitors — with
+  CSS dimming as fallback. So the remote console's **Off** really blanks
+  the screen, **Artwork** wakes it (touch also wakes), and **Brightness**
+  (remote Display card or Settings → Display) sets panel brightness;
+  TV-on auto-dim still overrides while the TV is on. What's driving your
+  screen is shown in Settings → Display / the remote Display card
+  (`display_hw`). If it says CSS-only, install `brightnessctl` (Book) or
+  `ddcutil` (+ i2c group) on the panel device; explicit
+  `WALL_BLANK_CMD`/`WALL_UNBLANK_CMD`/`WALL_DIM_CMD` still override.
 - **Artwork reserve:** the portal keeps a persisted reserve
   (`portal-art-reservoir.json` beside settings) of up to 3,000 unseen
   online pieces, topped up in the background from randomised provider
