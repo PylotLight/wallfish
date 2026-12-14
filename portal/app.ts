@@ -309,6 +309,7 @@ function showOverlay() {
 }
 function hideOverlay() {
   overlayShown = false;
+  lastArtTap = null; // a stale first tap must not pair with a later one
   const ov = $("#artOverlay");
   if (ov) ov.hidden = true;
   try {
@@ -2534,60 +2535,117 @@ function closeNotifications() {
 $("#notifClose")?.addEventListener("click", closeNotifications);
 
 // --- Gestures ---------------------------------------------------------------
-// Middle of the art screen: sideways = browse art, swipe up = main panel,
-// swipe down = notifications, tap = overlay (second tap = panel),
-// double-tap = favourite. Edges: bottom-edge up = Controls panel, top-edge
-// down = Notifications, left-edge right = Apps panel, right-edge left =
-// Settings panel. Panel open: pull down anywhere on it closes it (unless a
+// Single finger on the art backdrop: sideways = browse art (from anywhere,
+// edges included), swipe up = Controls panel, swipe down = notifications,
+// tap = overlay (second tap = panel), double-tap = favourite. There are no
+// single-finger edge panels anymore: a sideways swipe starting near the
+// right edge used to open Settings instead of changing artwork, which read
+// as "taps randomly bring up Settings".
+//
+// Deliberate two-finger swipes on the art backdrop open the deeper pages:
+// swipe left = Settings, swipe right = Apps. Both fingers must travel
+// together, so a palm/second-finger rest can't trigger them. Settings is
+// also a labelled button in the overlay dock and a tab inside the panel —
+// single-finger interaction with those stays taps, as they are deliberate
+// activations, not gestures. Panel open: pull down closes it (unless a
 // panel page is scrolled down — then the swipe belongs to the content).
 // Notifications open: swipe up anywhere closes them.
 //
-// Robustness (the old "swipes randomly break" bug): some browsers/webviews
-// (Brave fullscreen, assorted touch stacks) lose or reorder pointerup. The
-// old handler kept a stale gesture forever on a pointerId mismatch, wedging
-// all later input until reload. Now ANY pointerup/cancel/lostpointercapture
-// clears tracking, pointermove keeps the last position (so a mid-swipe
-// cancel still evaluates), and a fresh pointerdown replaces stale state.
-let gesture: any = null;
-const EDGE_PX = 32;
+// Robustness: pointers are tracked per pointerId in a Map (the old single
+// `gesture` slot was overwritten by a second finger, orphaning the first
+// finger's pointerup, which then fired as a phantom tap). An up/cancel for
+// an untracked pointer is ignored — never synthesised into a tap — and
+// lostpointercapture just drops that pointer. A pointercancel (browser
+// scroll takeover) still evaluates swipes from the last known position.
+const CHROME_SELECTOR =
+  "#artOverlay, #dashMode, #notifSheet, #osk, #cornerInfo, #artWeatherBox";
+let gesturePointers = new Map<number, any>();
+let gesturePrimaryId: number | null = null;
+let gestureTwoFinger = false;
+let gestureConsumed = false;
 const SWIPE_MIN = 55;
+const TWO_FINGER_MIN = 70;
+const DOUBLE_TAP_MS = 600;
+const DOUBLE_TAP_PX = 140;
+function resetGestureState() {
+  gesturePointers.clear();
+  gesturePrimaryId = null;
+  gestureTwoFinger = false;
+  gestureConsumed = false;
+}
 stage.addEventListener("pointerdown", (e) => {
-  gesture = {
+  const id = e.pointerId;
+  if (gesturePointers.size === 0) {
+    gesturePrimaryId = id;
+    gestureTwoFinger = false;
+    gestureConsumed = false;
+  } else if (id !== gesturePrimaryId) {
+    gestureTwoFinger = true;
+    if (gesturePointers.size >= 2) gestureConsumed = true; // 3+ fingers: ignore
+  }
+  gesturePointers.set(id, {
     x: e.clientX,
     y: e.clientY,
     lx: e.clientX,
     ly: e.clientY,
-    id: e.pointerId,
-  };
+    chrome: Boolean(e.target?.closest?.(CHROME_SELECTOR)),
+  });
 });
 stage.addEventListener("pointermove", (e) => {
-  if (gesture && e.pointerId === gesture.id) {
-    gesture.lx = e.clientX;
-    gesture.ly = e.clientY;
+  const p = gesturePointers.get(e.pointerId);
+  if (p) {
+    p.lx = e.clientX;
+    p.ly = e.clientY;
   }
 });
+function evalTwoFingerSwipe(a: any, b: any) {
+  if (a.chrome || b.chrome) return;
+  if (panelOpen() || serverMode === "off") return;
+  if (!$("#notifSheet")?.hidden || !$("#weatherForecast")?.hidden) return;
+  const dxA = a.lx - a.x;
+  const dxB = b.lx - b.x;
+  const avgDx = (dxA + dxB) / 2;
+  const avgDy = (a.ly - a.y + (b.ly - b.y)) / 2;
+  const adx = Math.abs(avgDx);
+  const ady = Math.abs(avgDy);
+  if (adx < TWO_FINGER_MIN || adx <= ady * 1.3) return;
+  // Both fingers must genuinely swipe the same way (not one drag + one rest).
+  if (
+    Math.sign(dxA) !== Math.sign(avgDx) ||
+    Math.sign(dxB) !== Math.sign(avgDx)
+  )
+    return;
+  if (Math.min(Math.abs(dxA), Math.abs(dxB)) < 30) return;
+  openPanel(avgDx < 0 ? "settings" : "apps");
+}
 function endGesture(e: any, cancelled: boolean) {
-  const g = gesture;
-  gesture = null; // ALWAYS clear — a lost pointerup must never wedge input.
-  if (!g) {
-    if (!cancelled) onTouch("pointer", e);
+  const id = e.pointerId;
+  const point = gesturePointers.get(id);
+  if (!point) return; // untracked up (lost capture/stray): ignore, never tap
+  const wasPrimary = id === gesturePrimaryId;
+  const two = gestureTwoFinger;
+  const consumed = gestureConsumed;
+  if (two && gesturePointers.size >= 2) {
+    point.lx = cancelled ? point.lx : e.clientX;
+    point.ly = cancelled ? point.ly : e.clientY;
+  }
+  const pair =
+    two && gesturePointers.size === 2 ? [...gesturePointers.values()] : null;
+  gesturePointers.delete(id);
+  if (gesturePointers.size === 0) resetGestureState();
+  if (consumed) return;
+  if (two) {
+    gestureConsumed = true; // evaluate once, on the first finger to lift
+    if (pair) evalTwoFingerSwipe(pair[0], pair[1]);
     return;
   }
-  if (e.pointerId !== g.id) return; // stray pointer; state already cleared
+  if (!wasPrimary) return;
+  const g = point;
   const x1 = cancelled ? g.lx : e.clientX;
   const y1 = cancelled ? g.ly : e.clientY;
   const dx = x1 - g.x;
   const dy = y1 - g.y;
-  const rect = stage.getBoundingClientRect();
-  const edgeL = g.x - rect.left < EDGE_PX;
-  const edgeR = rect.right - g.x < EDGE_PX;
-  const edgeT = g.y - rect.top < EDGE_PX;
-  const edgeB = rect.bottom - g.y < EDGE_PX;
-  const inChrome = Boolean(
-    e.target.closest?.(
-      "#artOverlay, #dashMode, #notifSheet, #osk, #cornerInfo, #artWeatherBox",
-    ),
-  );
+  const inChrome = Boolean(e.target.closest?.(CHROME_SELECTOR));
   const adx = Math.abs(dx);
   const ady = Math.abs(dy);
   const vert = ady >= SWIPE_MIN && ady > adx * 1.3;
@@ -2613,23 +2671,8 @@ function endGesture(e: any, cancelled: boolean) {
     if (!cancelled) onTouch("pointer", e);
     return;
   }
-  // Edge panels (backdrop art only; middle stays for art browsing/taps).
-  if (edgeB && vert && dy < 0) {
-    openPanel("controls");
-    return;
-  }
-  if (edgeT && vert && dy > 0) {
-    openNotifications();
-    return;
-  }
-  if (edgeL && horiz && dx > 0) {
-    openPanel("apps");
-    return;
-  }
-  if (edgeR && horiz && dx < 0) {
-    openPanel("settings");
-    return;
-  }
+  // No edge panels for single fingers (see gesture header): horizontal
+  // swipes browse art from anywhere including the edges.
   if (horiz) {
     if (!inChrome) stepArt(dx < 0 ? 1 : -1);
     return;
@@ -2637,13 +2680,20 @@ function endGesture(e: any, cancelled: boolean) {
   if (!vert) {
     if (cancelled) return;
     // Tap. A quick second tap on the artwork (first tap showed the overlay)
-    // favourites the piece instead of opening the panel.
-    if (!inChrome) {
+    // favourites the piece instead of opening the panel. The overlay itself
+    // appearing after tap #1 must not block tap #2 if it lands on the same
+    // spot, so only its interactive children count as chrome here.
+    const onArtwork = !e.target.closest?.(
+      "#artOverlay button, #artOverlay select, #artOverlay input, " +
+        "#dashMode, #notifSheet, #osk, #cornerInfo, #artWeatherBox",
+    );
+    if (onArtwork) {
       const now = Date.now();
       const dbl =
         lastArtTap &&
-        now - lastArtTap.t < 400 &&
-        Math.hypot(e.clientX - lastArtTap.x, e.clientY - lastArtTap.y) < 80;
+        now - lastArtTap.t < DOUBLE_TAP_MS &&
+        Math.hypot(e.clientX - lastArtTap.x, e.clientY - lastArtTap.y) <
+          DOUBLE_TAP_PX;
       if (dbl) {
         lastArtTap = null;
         try {
@@ -2659,15 +2709,16 @@ function endGesture(e: any, cancelled: boolean) {
     onTouch("pointer", e);
     return;
   }
-  // Middle vertical swipes on the backdrop.
+  // Vertical swipes on the backdrop.
   if (inChrome) return;
   if (dy < 0) openPanel("controls");
   else openNotifications();
 }
 stage.addEventListener("pointerup", (e) => endGesture(e, false));
 stage.addEventListener("pointercancel", (e) => endGesture(e, true));
-stage.addEventListener("lostpointercapture", () => {
-  gesture = null;
+stage.addEventListener("lostpointercapture", (e) => {
+  gesturePointers.delete(e.pointerId);
+  if (gesturePointers.size === 0) resetGestureState();
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {

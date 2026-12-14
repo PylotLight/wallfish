@@ -29,18 +29,20 @@ the full set into `electron/shots/`.)
 | View | When | Contents |
 |---|---|---|
 | **Art** | Server mode `art`/`dashboard` | Full-bleed artwork (crossfade, ~8s), glass clock/date (top-left), weather card (top-right), corner device glance (bottom-left: lights on + aircon temps), tiny news headline (bottom). Optional passe-partout mat. |
-| **Main panel** | Swipe up / edge swipe / second tap / overlay button | Slide-in glass takeover with Controls / Apps / Status / Settings tabs; mini-apps open inside it. Controls tab: registry tiles (power, LIFX brightness/Kelvin, WF-RAC mode/temp/fan, climate stepper, scenes, camera placeholder). Status: portal health, device states, sensors, events. Settings: tabbed config, applies immediately. Local UI — server mode still owns blanking. |
-| **Notifications** | Swipe down / top-edge swipe | Dark-glass sheet (strong blur/shadow for contrast over bright art): Alerts / Events / News / Status tabs. |
+| **Main panel** | Swipe up / second tap / overlay button | Slide-in glass takeover with Controls / Apps / Status / Settings tabs; mini-apps open inside it. Controls tab: registry tiles (power, LIFX brightness/Kelvin, WF-RAC mode/temp/fan, climate stepper, scenes, camera placeholder). Status: portal health, device states, sensors, events. Settings: tabbed config, applies immediately. Local UI — server mode still owns blanking. |
+| **Notifications** | Swipe down | Dark-glass sheet (strong blur/shadow for contrast over bright art): Alerts / Events / News / Status tabs. |
 | **Off** | Server mode `off` | Near-black, dim clock, "tap anywhere to wake". |
 
 Navigation rules: tapping the art surface first shows the overlay, second
 tap opens the main panel (consumed tap, as in WallPanel-style kiosks);
 any touch resets the idle timer server-side; leaving the room (presence
 off) eventually returns the panel to off. On the art surface itself:
-sideways swipe browses pieces (left = next, right = previous), swipe up
-opens the panel, swipe down opens Notifications, edge swipes open quick
-panels (bottom→Controls, top→Notifications, left→Apps, right→Settings),
-pull-down on the open panel closes it, and a double-tap from rest
+sideways swipe browses pieces (left = next, right = previous, from anywhere
+including the edges — single-finger edge panels were removed after they
+hijacked art swipes into Settings), swipe up opens the panel, swipe down
+opens Notifications, a deliberate two-finger swipe left opens Settings
+(right opens Apps), pull-down on the open panel closes it, and a
+double-tap from rest
 ♥-favourites the current piece instead of opening the panel (overlay ♥
 button when the overlay is already up; a ♥ chip lingers bottom-right on
 favourited pieces). Hashes (`#/settings` etc.) are deep links only.
