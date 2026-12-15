@@ -19,7 +19,17 @@ prices are AUD as quoted there (Dec 2026 snapshots) — re-check before buying.
   portable between them; the Radxa is the efficiency-first bet.
 - **Bench checks on arrival:** Electron GPU accel on Mali-G52/Panfrost
   (try on, fall back `WALL_DISABLE_GPU=1`), PSS memory, thermals in the
-  enclosure, Wi-Fi stability (2.4/5 GHz), `wlopm` blank/unblank support.
+  enclosure, Wi-Fi stability (2.4/5 GHz).
+- **Radxa display-control self-tests (run BEFORE buying any panel, with any
+  known-good monitor — Astra re-check 2026-12-15):** `ddcutil detect` is
+  expected to fail on the Zero 3W (the `dw-hdmi` driver rejects DDC/CI
+  multi-byte transfers at 0x37 with `-EOPNOTSUPP`, upstream and Rockchip
+  6.1 alike — verify on your image anyway); stock Cage lacks
+  `zwlr_output_power_manager_v1` (open PR), so check
+  `wayland-info | grep -E 'output_power|output_manager'` and test
+  `wlr-randr --output <conn> --off/--on` (Cage implements output
+  *management*); `ls /dev/cec*` + `cec-ctl --list-devices` (Zero 3W
+  schematic/DT do wire `HDMI_TX_CEC_PORT` — runtime unproven).
 - **3E vs 3W:** the suffix is Ethernet vs Wireless. ZERO 3E is the wired
   board (Gigabit Ethernet + PoE header, microSD boot, no onboard Wi-Fi
   story); ZERO 3W is the wireless board (optional onboard eMMC, optional
@@ -53,12 +63,13 @@ Full research + Amazon-chat fact-check:
 
 | Candidate | Panel | Touch / Linux | Power control | Price snapshot | Verdict |
 |---|---|---|---|---|---|
-| **JEESTON 32″ FHD IPS** (Amazon AU `B0H8SWJRF5`) | IPS per title, FHD, ~300 nit claimed | PCAP 10-pt USB; HID/driverless expected, verify IC | **No CEC evidence anywhere**; DDC/CI, IR codes, auto-on-after-PSU all TBC via seller | AU$788, Amazon AU returns | **Tier 1 (AU-available leader)** — *if* seller confirms panel part no. + touch IC + a power path, **and** the listing ships from within AU (not Amazon global-store import) |
-| **ADM LISS-WM-32-PC** (shop.admtech.com.au) | 1080p, 350 cd/m², substrate unstated | PCAP 10-pt, HDMI AD board; HID TBC | TBC | AU$772.63 + shipping, **made-to-order 8 weeks** | Tier 1/2 — genuinely local (AU company/support/warranty); needs datasheet answers (IPS? viewing angle? watts? VESA? DDC/CI?) |
-| **GreenTouch GT-TM-3202C-CTW-HD** (Amazon AU `B08NV7WKCZ`) | LCD (substrate unstated), FHD, 1200:1, glossy front | PCAP G+G 10-pt USB, driverless on Windows (Linux HID verify) | TBC | Amazon AU listing (price/stock-from TBC); US$913 Amazon US; AliExpress same-class ~US$381+ship | Tier 2 — proven reviewed hardware, IK08/IP65-ish front; glossy reflections are the art-display con. AU-stocking check applies |
-| ~~Beetronics 32TS7M~~ (beetronics.com, US$919) | IPS-LCD FHD, 350 nit (min 1), 1200:1, 178° | PCAP 10-pt, **USB HID-compliant, Linux stated by mfr** | 35 W on / 0.4 W standby, auto-on, dimmer/IR accessories | — | **Excluded: no AU purchase path** (US store). Best spec sheet of the bunch — revisit only if an AU channel appears |
+| **JEESTON 32″ FHD IPS** (Amazon AU `B0H8SWJRF5`) | IPS per title, FHD, ~300 nit claimed | PCAP 10-pt USB; HID/driverless expected, verify IC | **No CEC evidence anywhere**; DDC/CI, IR codes, auto-on-after-PSU all TBC via seller | AU$788, Amazon AU returns | **Conditional — do NOT order yet (Astra re-check 2026-12-15):** no independent verification found for panel part no., touch controller/Linux HID, VESA, power draw, no-signal standby or auto-on (all seller-claim only; Amazon page returned 503 during checks); buy only if seller confirms those **and** AU dispatch + domestic returns in writing |
+| **ADM LISS-WM-32-PC** (shop.admtech.com.au) | 1080p, 350 cd/m², substrate unstated | PCAP 10-pt, HDMI AD board; HID TBC | TBC | AU$772.63 + shipping, **made-to-order 8 weeks** | Tier 1/2 — genuinely local (AU company/support/warranty); needs datasheet answers (IPS? viewing angle? watts? VESA?); **special orders excluded from change-of-mind returns** (warranty intact) — best technical enquiry: ask ADM (1300 236 467) about an RS-232/USB-controllable controller board, which would bypass the Radxa DDC/CI blocker |
+| **GreenTouch GT-TM-3202C-CTW-HD** (Amazon AU `B08NV7WKCZ`) | LCD (substrate unstated), FHD, 1200:1, glossy front | PCAP 1–10pt USB, EETI or ILITEK per mfr datasheet, Linux explicitly supported (exact Amazon revision TBC) | TBC | Amazon AU listing (price/stock-from TBC); US$913 Amazon US; AliExpress same-class ~US$381+ship | Tier 2 — manufacturer datasheet (related 3202C variants): 400 cd/m², 1200:1, EETI/ILITEK PCAP with stated Linux support, ~40 W, **12.6 kg** (heavier than earlier notes — confirm exact Amazon revision/drawing); glossy reflections are the art-display con. AU-stocking check applies |
+| **Dell P2424HT 23.8″** (Dell AU) | IPS anti-glare, 99% sRGB, FHD; 18 W on / 0.5 W standby / 0.3 W off (Dell specs) | PCAP, **explicit Linux multitouch (3-point)** per Dell manual/support, DDC/CI stated, VESA 100×100, 3-yr warranty | AU$534.60 (Dell AU) | **Best-documented alternative (Astra re-check 15 Dec):** only candidate with verified Linux touch + IPS + warranty; compromise is size (~45% less area than 32″) — cardboard mock-up first; DDC standby behaviour still to prove on Radxa |
+| ~~Beetronics 32TS7M~~ (beetronics.com, US$919) | IPS-LCD FHD, 350 nit (min 1), 1200:1, 178° | PCAP 10-pt, **USB HID-compliant, Linux stated by mfr** | 35 W on / 0.4 W standby, auto-on, dimmer/IR accessories | — | **Excluded: no confirmed AU purchase path** (US + EU storefronts exist). Best spec sheet of the bunch — revisit only if an AU channel appears |
 | AliExpress open-frame route A (TouchWo/Prechen class) | Ask panel part no. | Ask touch IC | Ask DDC/CI | AU$450–600 shipped | Tier 3 — cheapest, most seller-dependent |
-| Fallback: **Pisichen 27″ QHD** (`B0G5PP1PMV`) | 27″ IPS 2560×1440 (~109 ppi vs 69 ppi at 32″ FHD) | 10-pt USB-C/HDMI/DP | TBC; check VESA (sibling-model reviews report non-standard circular mount) | ~AU$370 | If 32″ FHD looks too soft after the 267 ppi Surface: sharper and cheaper, smaller wall presence |
+| Fallback: **Pisichen 27″ QHD** (`B0G5PP1PMV`) | 27″ IPS 2560×1440 (~109 ppi vs 69 ppi at 32″ FHD) | 10-pt USB-C/HDMI/DP | TBC; check VESA (sibling-model reviews report non-standard circular mount) | ~AU$370 | If 32″ FHD looks too soft after the 267 ppi Surface: sharper and cheaper, smaller wall presence — but the Radxa caps at 1080p60, so QHD detail is unreachable from the SBC anyway |
 
 **Deliberately not shortlisted:** Android all-in-one 32″ panels (Generic
 `B0G2LNQ134` RK3576/Android 14, ~AU$889–929; JEESTON Android, ~AU$919).
@@ -75,14 +86,40 @@ notable anti-reflective etched-glass options); ALOGIC Clarity 6K Touch
 overkill and touch is marketed for Win/macOS); Elo 3243L-class commercial
 (AU$1,800–2,100+).
 
-Power-off reality check: HDMI-CEC is a *TV* feature — most PCAP signage
-monitors simply don't implement it (the Amazon chat's "control it via CEC"
-claim for the JEESTON has no evidence behind it; the chat itself retracts
-it). Ranked blanking paths for any candidate: **(1)** smart plug / USB relay
-on the PSU brick + confirmed auto-on (works everywhere, standby ~0.4 W),
-**(2)** DDC/CI via `ddcutil` (the Electron shell already executes display
-commands), (3) IR blaster. Touch "response time" marketing (5 ms vs 30 ms
-in the JEESTON listings) is panel GtG noise for a kiosk — ignore it.
+Power-off reality check (corrected 15 Dec 2026, Astra re-check):
+HDMI-CEC is a *TV* feature — most PCAP signage monitors don't implement
+it (the JEESTON Amazon-chat CEC claim was retracted; no sink-side evidence
+exists — assign it zero value until demonstrated). Two Radxa-side blockers
+the shortlist missed: **(a)** the RK3566 DesignWare HDMI driver rejects
+DDC/CI multi-byte transfers (`-EOPNOTSUPP` at 0x37, verified in upstream
+and Rockchip 6.1 `dw-hdmi.c`), so `ddcutil` brightness/power over the Zero
+3W's own HDMI should be assumed **unavailable** regardless of monitor —
+don't buy a panel for its DDC/CI support alone (promising workaround to
+investigate: reroute HDMI DDC to RK3566 I2C5 via a DT overlay,
+`ddc-i2c-bus = <&i2c5>` — upstream Powkiddy X55 does exactly this on the
+same pins; credible but untested on Zero 3W, prove with a borrowed
+known-good monitor first); **(b)** stock Cage lacks
+`zwlr_output_power_manager_v1` (upstream PR still open), so `wlopm` likely
+fails — `wlr-randr --output <conn> --off` (output *management*, which Cage
+does implement) is the testable blanking path, and what the monitor then
+does on signal loss (true standby vs "No signal" OSD loop vs backlight
+stays on) is per-model and unverified for the JEESTON. The Zero 3W
+schematic/DT do wire HDMI CEC (`HDMI_TX_CEC_PORT`) — runtime + monitor
+support both unproven; don't buy a USB-CEC adapter (~AU$70–80) blind.
+Ranked blanking paths for this pairing (if the I2C5 DDC reroute is proven on your image, verified DDC
+brightness + reversible standby jumps to #1): **(1)** output-off via
+`wlr-randr` (or `wlopm` on a compositor that implements it, e.g. labwc) +
+monitor auto-standby on signal loss (accept only if backlight fully dark,
+standby ideally ≤1 W, wake ≤5 s, 10/10 cycles); **(2)** smart plug on the
+monitor's AC only + *verified* auto-on and settings retention (most
+dependable overnight path; whole-system standby incl. plug must be
+measured — "~0.4 W" was unverified — and touch-wake is lost while
+unpowered); **(3)** documented RS-232/USB monitor control if offered
+(promote to #1 if available — ask ADM); (4) CEC only if proven at the
+sink; (5) IR blaster. **Hardware brightness over HDMI has no verified
+path on the Zero 3W today** (barring the I2C5 reroute) — accept fixed backlight + CSS dimming, or
+solve it source-side. Touch "response time" marketing (5 ms vs 30 ms)
+establishes neither latency nor report rate — measure with `evtest`.
 
 Frame TVs (Samsung Frame 43″+, Hisense CanvasTV, TCL NXTFRAME) remain the
 best *art* hardware (matte 4K, flush mount, sensors) but have **no touch** —

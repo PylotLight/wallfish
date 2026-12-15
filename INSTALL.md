@@ -146,6 +146,16 @@ normal settings UI in that same browser tab.
   (`display_hw`). If it says CSS-only, install `brightnessctl` (Book) or
   `ddcutil` (+ i2c group) on the panel device; explicit
   `WALL_BLANK_CMD`/`WALL_UNBLANK_CMD`/`WALL_DIM_CMD` still override.
+  **Radxa caveat (verified Dec 2026):** the Zero 3W's RK3566 HDMI driver
+  rejects DDC/CI transfers, so `ddcutil` brightness/power there should be
+  assumed unavailable until demonstrated on your unit (the shell reports
+  `brightness_applied=false` and CSS-dims instead of pretending); and
+  stock Cage lacks the protocol `wlopm` needs — blanking on Cage relies
+  on the monitor's no-signal standby after output-off (test with
+  `wlr-randr --output <conn> --off`), with a smart plug on the monitor's
+  AC as the dependable fallback. A promising fix to test is a DT overlay
+  rerouting HDMI DDC to RK3566 I2C5 (upstream Powkiddy X55 precedent) —
+  prove it with a borrowed DDC monitor first. See `docs/hardware.md`.
   **Sleep device** (Display card / Settings → Display) goes further:
   full `systemctl suspend` of the device (result reported to the portal
   first); wake depends on the hardware (Book: power button/lid/keyboard;
