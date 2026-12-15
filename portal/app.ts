@@ -2516,7 +2516,7 @@ function renderRemote(s: any) {
     const hw = s.display_hw || {};
     dispLine.textContent =
       hw.power_method && hw.power_method !== "none"
-        ? `Panel hardware: brightness via ${hw.brightness_method || "—"}, screen power via ${hw.power_method} (Off really blanks the screen), sleep via ${hw.suspend_method || "—"}${hw.adblock ? ", adblock on" : ""}${hw.wol_mac ? `, WoL MAC ${hw.wol_mac}` : ""}${hw.gpu_renderer ? ` · GPU: ${hw.gpu_renderer}` : ""}.`
+        ? `Panel hardware: brightness via ${hw.brightness_method || "—"}, screen power via ${hw.power_method} (Off really blanks the screen), sleep via ${hw.suspend_method || "—"}${hw.adblock ? ", adblock on" : ""}${hw.wol_mac ? `, WoL MAC ${hw.wol_mac}` : ""}${hw.cec_available ? ", CEC device present" : ""}${hw.gpu_renderer ? ` · GPU: ${hw.gpu_renderer}` : ""}.`
         : "This panel has no hardware display control — Off/brightness use software dimming/blank only (browser mode).";
   }
   const themeSel = $("#remoteTheme");

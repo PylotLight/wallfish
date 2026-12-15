@@ -307,6 +307,7 @@ interface DisplayCaps {
   adblockEnabled: boolean;
   wolMac: string;
   panelIp: string;
+  cecAvailable: boolean;
   configuredBlank: boolean;
   configuredUnblank: boolean;
   configuredDim: boolean;
@@ -343,12 +344,13 @@ function displayCaps(): DisplayCaps {
     adblockEnabled: process.env.WALL_ADBLOCK !== "0",
     wolMac: net.mac,
     panelIp: net.ip,
+    cecAvailable: fs.existsSync("/dev/cec0"),
     configuredBlank: Boolean(CFG.blankCommand),
     configuredUnblank: Boolean(CFG.unblankCommand),
     configuredDim: Boolean(CFG.dimCommand),
   };
   console.log(
-    `[display] caps: brightness=${brightnessMethod}${device ? ` (${device})` : ""} power=${powerMethod} suspend=${suspendMethod} adblock=${cachedCaps.adblockEnabled}`,
+    `[display] caps: brightness=${brightnessMethod}${device ? ` (${device})` : ""} power=${powerMethod} suspend=${suspendMethod} adblock=${cachedCaps.adblockEnabled} cec=${cachedCaps.cecAvailable}`,
   );
   return cachedCaps;
 }
@@ -384,6 +386,48 @@ function notifyDisplayApplied(kind: string, info: any): void {
     win?.webContents.send(`wall-display-${kind}`, info);
   } catch {}
 }
+async function detectDdcBus(): Promise<number | null> {
+  // First I2C bus ddcutil reports — needed when DDC is rerouted to a GPIO
+  // I2C controller (e.g. RK3566 I2C5 DT overlay), where the default bus
+  // probe finds nothing usable.
+  try {
+    const res: any = await execFileAsync("ddcutil", ["detect"], {
+      timeout: 10000,
+    });
+    const m = String(res?.stdout || "").match(/i2c-(\d+)/);
+    return m ? parseInt(m[1], 10) : null;
+  } catch {
+    return null;
+  }
+}
+async function tryWlrRandrPower(off: boolean): Promise<boolean> {
+  // Fallback for compositors without output-power management (stock Cage:
+  // PR still open upstream). wlr-randr uses output *management*, which Cage
+  // implements: disabling the output stops HDMI video; the monitor then
+  // decides whether to truly standby (per-model, bench-proven).
+  if (!process.env.WAYLAND_DISPLAY || !findOnPath("wlr-randr")) return false;
+  try {
+    const res: any = await execFileAsync("wlr-randr", [], { timeout: 8000 });
+    const names = String(res?.stdout || "")
+      .split("\n")
+      .filter((l) => l.trim() && !/^\s/.test(l))
+      .map((l) => l.trim().split(/\s+/)[0])
+      .filter(Boolean);
+    let ok = names.length > 0;
+    for (const n of names) {
+      ok =
+        (await runDisplayArgv([
+          "wlr-randr",
+          "--output",
+          n,
+          off ? "--off" : "--on",
+        ])) && ok;
+    }
+    return ok;
+  } catch {
+    return false;
+  }
+}
 async function applyHwBrightness(target: number): Promise<void> {
   // Attempt once per change; the renderer CSS-fallbacks when this reports
   // failure (window.__hwDim gate prevents double-dimming on success).
@@ -391,6 +435,7 @@ async function applyHwBrightness(target: number): Promise<void> {
   hwBrightness = target;
   const caps = displayCaps();
   let ok = false;
+  let methodUsed = caps.brightnessMethod;
   if (caps.brightnessMethod === "configured") {
     ok = await runShellCmd(
       CFG.dimCommand.replaceAll("{value}", String(target)),
@@ -413,9 +458,28 @@ async function applyHwBrightness(target: number): Promise<void> {
       "10",
       String(target),
     ]);
+    if (!ok) {
+      // Retry on an explicitly detected I2C bus — required when DDC is
+      // rerouted to a GPIO I2C controller (RK3566 I2C5 overlay), where
+      // ddcutil's default bus probe finds nothing usable.
+      const bus = await detectDdcBus();
+      if (bus !== null) {
+        ok = await runDisplayArgv([
+          "ddcutil",
+          "--i2c-bus",
+          String(bus),
+          "--display",
+          "1",
+          "setvcp",
+          "10",
+          String(target),
+        ]);
+        if (ok) methodUsed = `ddcutil(i2c-${bus})`;
+      }
+    }
   }
   console.log(
-    `[display] brightness ${target}% via ${caps.brightnessMethod} -> ${ok ? "ok" : "FAILED/none (CSS fallback)"}`,
+    `[display] brightness ${target}% via ${methodUsed} -> ${ok ? "ok" : "FAILED/none (CSS fallback)"}`,
   );
   try {
     win?.webContents
@@ -425,7 +489,7 @@ async function applyHwBrightness(target: number): Promise<void> {
   notifyDisplayApplied("applied", {
     brightness_pct: target,
     ok,
-    method: caps.brightnessMethod,
+    method: methodUsed,
   });
 }
 // Whole-device suspend (systemctl suspend from the user session; polkit
@@ -458,6 +522,7 @@ function suspendDeviceNow(): boolean {
 async function applyHwPower(off: boolean): Promise<void> {
   const caps = displayCaps();
   let ok = false;
+  let methodUsed = caps.powerMethod;
   if (caps.powerMethod === "configured") {
     ok = await runShellCmd(
       off ? CFG.blankCommand : CFG.unblankCommand,
@@ -475,10 +540,18 @@ async function applyHwPower(off: boolean): Promise<void> {
   } else if (caps.powerMethod === "xset") {
     ok = await runDisplayArgv(["xset", "dpms", "force", off ? "off" : "on"]);
   }
+  if (
+    !ok &&
+    caps.powerMethod !== "configured" &&
+    (await tryWlrRandrPower(off))
+  ) {
+    ok = true;
+    methodUsed = "wlr-randr";
+  }
   console.log(
-    `[display] power ${off ? "off" : "on"} via ${caps.powerMethod} -> ${ok ? "ok" : "FAILED/none"}`,
+    `[display] power ${off ? "off" : "on"} via ${methodUsed} -> ${ok ? "ok" : "FAILED/none"}`,
   );
-  notifyDisplayApplied("power", { on: !off, ok, method: caps.powerMethod });
+  notifyDisplayApplied("power", { on: !off, ok, method: methodUsed });
 }
 
 function portalLoadUrl(): string {

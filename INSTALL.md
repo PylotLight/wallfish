@@ -151,8 +151,9 @@ normal settings UI in that same browser tab.
   assumed unavailable until demonstrated on your unit (the shell reports
   `brightness_applied=false` and CSS-dims instead of pretending); and
   stock Cage lacks the protocol `wlopm` needs — blanking on Cage relies
-  on the monitor's no-signal standby after output-off (test with
-  `wlr-randr --output <conn> --off`), with a smart plug on the monitor's
+  on the monitor's no-signal standby after output-off (the shell
+  auto-falls back to `wlr-randr` output-off when `wlopm` fails), with a
+  smart plug on the monitor's
   AC as the dependable fallback. A promising fix to test is a DT overlay
   rerouting HDMI DDC to RK3566 I2C5 (upstream Powkiddy X55 precedent) —
   prove it with a borrowed DDC monitor first. See `docs/hardware.md`.

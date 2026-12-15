@@ -2622,6 +2622,7 @@ const displayHwState: {
   wol_mac: string;
   panel_ip: string;
   gpu_renderer: string;
+  cec_available: boolean | null;
 } = {
   reported_at: 0,
   brightness_method: "",
@@ -2636,6 +2637,7 @@ const displayHwState: {
   wol_mac: "",
   panel_ip: "",
   gpu_renderer: "",
+  cec_available: null,
 };
 
 // ------------------------------------------------------------- routines
@@ -3763,6 +3765,8 @@ async function handlePost(path: string, req: Request): Promise<Response> {
     if (gpu) displayHwState.gpu_renderer = gpu;
     if (typeof data.adblockEnabled === "boolean")
       displayHwState.adblock = data.adblockEnabled;
+    if (typeof data.cecAvailable === "boolean")
+      displayHwState.cec_available = data.cecAvailable;
     else if (typeof data.adblock === "boolean")
       displayHwState.adblock = data.adblock;
     displayHwState.reported_at = Math.floor(Date.now() / 1000);
