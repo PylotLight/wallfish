@@ -121,6 +121,14 @@ path on the Zero 3W today** (barring the I2C5 reroute) — accept fixed backligh
 solve it source-side. Touch "response time" marketing (5 ms vs 30 ms)
 establishes neither latency nor report rate — measure with `evtest`.
 
+**Kogan 32″ Frameo frame (AU$439, Kogan AU):** verified specs — IPS FHD
+touch, 792×486×57 mm, 9.7 kg, VESA 100×100, RK3326/Android 11, 32 GB eMMC,
+2.4 GHz Wi-Fi, built-in sleep scheduling, 12 V/3 A adapter, 1-yr warranty.
+Deliberately not a wallfish panel candidate: it's a closed Android photo
+frame appliance with **no HDMI input** (USB/microSD for media), so the
+Radxa/portal stack cannot drive it — interesting only as a standalone
+Frameo photo frame or hallway satellite, not as the automation/apps panel.
+
 Frame TVs (Samsung Frame 43″+, Hisense CanvasTV, TCL NXTFRAME) remain the
 best *art* hardware (matte 4K, flush mount, sensors) but have **no touch** —
 only worth it as route C with an IR frame inside a custom enclosure, driven
