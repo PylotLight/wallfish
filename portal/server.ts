@@ -1410,6 +1410,30 @@ function publishAllState(reason = ""): void {
         true,
       );
   }
+  // Retained per-light JSON for external clients (glowfish menu-bar app +
+  // widget): one topic per LIFX device, self-describing (command topic +
+  // payloads) so clients can control lights without reading portal.json.
+  for (const d of devices.values()) {
+    if (d.type !== "lifx") continue;
+    publish(
+      `wallportal/light/${d.id}`,
+      JSON.stringify({
+        id: d.id,
+        name: d.name,
+        type: d.type,
+        on: d.on,
+        brightness_pct: d.brightness_pct,
+        kelvin: d.kelvin,
+        hue: d.hue,
+        saturation_pct: d.saturation_pct,
+        available: d.available,
+        command_topic: d.command_topic || "",
+        payload_on: d.payload_on || "ON",
+        payload_off: d.payload_off || "OFF",
+      }),
+      true,
+    );
+  }
   if (reason) publish("wallportal/activity", reason);
 }
 
@@ -1708,6 +1732,7 @@ async function lifxPollLoop(): Promise<void> {
   if (cfg.scan_cidr) await lifxScan(cfg.scan_cidr);
   const pollS = Number(cfg.poll_seconds || 20);
   for (;;) {
+    let anyChanged = false;
     for (const dev of [...devices.values()].filter((d) => d.type === "lifx")) {
       try {
         const st = await lifxGetState(dev);
@@ -1732,14 +1757,17 @@ async function lifxPollLoop(): Promise<void> {
           logEvent(
             `lifx ${dev.name}: ${st.on ? "ON" : "OFF"} ${st.brightness_pct}% ${st.kelvin}K`,
           );
-          if (dev.state_topic)
-            publish(dev.state_topic, st.on ? "ON" : "OFF", true);
+          anyChanged = true;
         }
       } catch (e) {
-        if (dev.available) logEvent(`lifx ${dev.name} unreachable (${e})`);
+        if (dev.available) {
+          logEvent(`lifx ${dev.name} unreachable (${e})`);
+          anyChanged = true;
+        }
         dev.available = false;
       }
     }
+    if (anyChanged) publishAllState("lifx-poll");
     await new Promise((r) => setTimeout(r, pollS * 1000));
   }
 }
