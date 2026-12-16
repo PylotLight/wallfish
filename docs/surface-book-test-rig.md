@@ -165,7 +165,7 @@ curl -fsSL https://bun.sh/install | bash -s "canary"     # isolated if you prefe
 
 # copy the repo from the cluster node (exclude the big dirs)
 rsync -a --exclude node_modules --exclude .tools --exclude .git \
-  light@192.168.1.10:/Data/home/light/.config/openchamber/chats/2026-12-09/session-b796a51a-89c6-4101-9d74-3b7a8509d016/ \
+  <user>@<nas-ip>:/path/to/wallfish/ \
   ~/wall-portal/
 cd ~/wall-portal/electron && bun install
 ```
