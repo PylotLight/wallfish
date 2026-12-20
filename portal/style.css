@@ -507,12 +507,14 @@ body.lowfx #artOverlay {
 .dock button.active {
   background: rgba(255, 255, 255, 0.22);
 }
-/* Main panel: slide-in glass takeover over the art (was the dashboard mode) */
+/* Compact slide-up sheet leaves the artwork visible above and beside it. */
 #dashMode {
   position: absolute;
-  inset: 10px;
-  width: auto;
-  height: auto;
+  inset: auto 12px 12px;
+  width: min(900px, calc(100% - 24px));
+  height: min(55%, 520px);
+  min-height: 0;
+  margin: 0 auto;
   z-index: 28;
   display: flex;
   flex-direction: column;
@@ -524,7 +526,7 @@ body.lowfx #artOverlay {
   /* Opacity-only on the glass element itself: animating transform here
      forces a backdrop re-blur every frame (the visible panel-open jank).
      The rise motion lives on inner content instead (see .panel-head). */
-  animation: fadeIn 0.18s ease;
+  animation: sheetIn 0.18s ease;
   /* One glass layer for the whole swipe panel: dark enough for white text
      over bright art, translucent enough that the blurred art shows through. */
   background: linear-gradient(
@@ -544,13 +546,13 @@ body.lowfx #artOverlay {
   height: auto;
   flex: 1;
   min-height: 0;
-  padding: 12px 22px 24px;
+  padding: 10px 16px 18px;
 }
 .panel-head {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 6px 10px;
   background: rgba(8, 10, 14, 0.3);
   border-bottom: 1px solid rgba(255, 255, 255, 0.16);
   touch-action: none;
@@ -604,7 +606,12 @@ body.lowfx #artOverlay {
 #dashMode .tile {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+  min-height: 76px;
+  padding: 10px 12px;
+  border-radius: 16px;
 }
+#dashMode .tiles { gap: 8px; margin-top: 8px; }
+#dashMode .dash-top { margin-bottom: 4px; }
 .page {
   padding: 20px 22px 96px;
   height: 100%;
@@ -706,6 +713,7 @@ body.panel-only .mode {
   min-height: 0;
   border-radius: 0;
 }
+body.panel-only #dashMode { border-radius: 18px; }
 
 /* ---------- remote console (?remote=1, phone/laptop) ---------- */
 body.remote-mode header,

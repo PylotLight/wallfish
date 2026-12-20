@@ -207,6 +207,7 @@ const PANEL_VIEWS = [
 ];
 let panelView = "controls";
 let prevServerMode = "";
+let lastModeCommand: number | undefined;
 // Last time THIS client expressed intent (tap/overlay/panel open). Polls
 // lag the server by up to ~1.5s, so a dashboard transition landing just
 // after our own tap can look external; renderView uses this to avoid
@@ -274,9 +275,27 @@ function closePanel() {
 }
 function renderView() {
   const off = serverMode === "off";
+  const command = serverState?.mode_command;
+  const explicitCommand =
+    command &&
+    lastModeCommand !== undefined &&
+    command.sequence !== lastModeCommand;
+  if (command) lastModeCommand = command.sequence;
   $("#offMode").hidden = !off;
   $("#artMode").hidden = off; // art backdrop under the panel for art+dashboard
   if (off) {
+    closePanel();
+    closeNotifications();
+    hideOverlay();
+    setForecastOpen(false);
+  } else if (explicitCommand && command.mode === "art") {
+    closePanel();
+    closeNotifications();
+    hideOverlay();
+    setForecastOpen(false);
+  } else if (explicitCommand && command.mode === "dashboard") {
+    openPanel("controls");
+  } else if (serverMode === "art" && prevServerMode === "dashboard") {
     closePanel();
     closeNotifications();
     hideOverlay();
@@ -4082,6 +4101,10 @@ function endGesture(e: any, cancelled: boolean) {
     return;
   }
   if (panelOpen()) {
+    if (!vert && !horiz && !e.target.closest?.("#dashMode")) {
+      closePanel();
+      return;
+    }
     if (vert && dy > 0) {
       const scroller = e.target.closest?.(".page");
       if (!(scroller && scroller.scrollTop > 4)) closePanel();

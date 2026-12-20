@@ -283,6 +283,9 @@ const state = {
   last_touch: START,
   idle_seconds: 60,
 };
+// Explicit mode selections are commands even when the mode already matches.
+// Clients use the sequence to synchronize local panel visibility.
+let modeCommand = { sequence: 0, mode: "" };
 // Persisted settings (device/UI config survives restarts where writable).
 const SETTINGS_FILE =
   process.env.PORTAL_STATE_FILE ||
@@ -2578,6 +2581,7 @@ function isPrivateHost(host: string): boolean {
 function publicState(): any {
   const s: any = {
     ...state,
+    mode_command: modeCommand,
     devices: [...devices.values()].map((d) => ({
       id: d.id,
       name: d.name,
@@ -3890,6 +3894,7 @@ async function handlePost(path: string, req: Request): Promise<Response> {
     return jsonRes({ ok: sent > 0, mac, sent_to: targets });
   } else if (path === "/api/mode") {
     if (["art", "dashboard", "off"].includes(data.mode)) {
+      modeCommand = { sequence: modeCommand.sequence + 1, mode: data.mode };
       state.manual_off = data.mode === "off";
       setModeLocked(data.mode, "api");
       publish("wallportal/mode", state.mode, true);
