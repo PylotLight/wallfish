@@ -24,7 +24,7 @@
     <div id="stage">
       <!-- Edge blur frame: softens/darkens art at the screen edges so the
            clock/weather/status chips sitting there stay readable. -->
-      <div id="edgeFrame" aria-hidden="true"><i class="edge-top"></i><i class="edge-bottom"></i><i class="edge-left"></i><i class="edge-right"></i></div>
+      <div id="edgeFrame" aria-hidden="true"></div>
       <!-- ART (minimal: tap once = overlay, tap again = controls) -->
       <div id="artMode" class="mode" hidden>
         <div id="artMat">
@@ -168,6 +168,8 @@
             </label>
             <label class="set-row"><span>Edge blur frame</span><input type="checkbox" id="setEdgeFrame" checked></label>
             <label class="set-row"><span>Edge blur strength</span><input type="range" id="setEdgeStrength" min="0" max="100" step="1" value="45"></label>
+            <label class="set-row"><span>Edge frame width</span><input type="range" id="setEdgeWidth" min="0" max="100" step="1" value="45"></label>
+            <label class="set-row"><span>Faded clock at rest</span><input type="checkbox" id="setArtClock" checked></label>
             <label class="set-row"><span>Status chips at rest (corner glance)</span><input type="checkbox" id="setCornerInfo" checked></label>
             <label class="set-row"><span>Artwork mat (passe-partout)</span>
               <input type="checkbox" id="setMat">
@@ -607,6 +609,9 @@
           </select>
         </label>
         <label class="remote-field remote-check"><input type="checkbox" id="remoteEdgeFrame" checked> Edge blur frame</label>
+        <label class="remote-field">Edge strength <input type="range" id="remoteEdgeStrength" min="0" max="100" value="45"></label>
+        <label class="remote-field">Edge width <input type="range" id="remoteEdgeWidth" min="0" max="100" value="45"></label>
+        <label class="remote-field remote-check"><input type="checkbox" id="remoteArtClock" checked> Faded clock at rest</label>
       </div>
     </section>
 

@@ -355,6 +355,8 @@ interface Settings {
   display_brightness_pct: number;
   edge_frame_enabled: boolean;
   edge_frame_strength: number;
+  edge_frame_width: number;
+  art_clock_enabled: boolean;
   ui_theme: string;
   corner_info_enabled: boolean;
   panel_mac: string;
@@ -445,6 +447,8 @@ const settings: Settings = {
   display_brightness_pct: 100,
   edge_frame_enabled: true,
   edge_frame_strength: 45,
+  edge_frame_width: 45,
+  art_clock_enabled: true,
   ui_theme: "glass",
   corner_info_enabled: true,
   panel_mac: "",
@@ -615,6 +619,15 @@ function mergeSettings(p: any): void {
     );
   if (typeof p.edge_frame_enabled === "boolean")
     settings.edge_frame_enabled = p.edge_frame_enabled;
+  if (typeof p.art_clock_enabled === "boolean")
+    settings.art_clock_enabled = p.art_clock_enabled;
+  if (p.edge_frame_width !== undefined)
+    settings.edge_frame_width = clamp(
+      p.edge_frame_width,
+      0,
+      100,
+      settings.edge_frame_width,
+    );
   if (typeof p.corner_info_enabled === "boolean")
     settings.corner_info_enabled = p.corner_info_enabled;
   if (p.edge_frame_strength !== undefined)

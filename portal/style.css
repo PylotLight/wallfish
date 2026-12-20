@@ -275,6 +275,10 @@ main {
   gap: 12px;
   padding: 14px 18px;
   max-width: 94%;
+  max-height: 70%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: rgba(12, 14, 20, .88);
 }
 #artOverlay.show {
   opacity: 1;
@@ -283,6 +287,21 @@ main {
 }
 body.lowfx #artOverlay {
   transition-duration: 0.12s;
+}
+#stage.tap-pending #artOverlay { pointer-events: none; }
+#dashMode.closing { pointer-events: none; }
+#stage:not(.art-awake) .art-top-right,
+#stage:not(.art-awake) #cornerInfo,
+#stage:not(.art-awake) #newsBox,
+#stage:not(.art-awake) #artFav {
+  visibility: hidden;
+  pointer-events: none;
+}
+#stage:not(.art-awake) .art-top-left { opacity: .4; pointer-events: none; }
+#stage.clock-off:not(.art-awake) .art-top-left { visibility: hidden; }
+#artOverlay .dock { flex-wrap: wrap; justify-content: center; }
+#artOverlay button, #panelTabs button, #panelClose, #weatherToggle, #weatherClose {
+  min-height: 44px;
 }
 .quick-lights {
   display: flex;
@@ -860,57 +879,25 @@ body.remote-mode main {
   height: 22px;
   accent-color: var(--accent, #7ee2a8);
 }
-#setEdgeStrength {
+#setEdgeStrength, #setEdgeWidth {
   width: 180px;
   min-height: 44px;
   accent-color: var(--accent, #7ee2a8);
 }
-/* Edge blur frame: softened strips over the art edges (chips/menus above). */
+/* One filtered layer and one rounded mask avoid double-filtered corner seams. */
 #edgeFrame {
   position: absolute;
   inset: 0;
   z-index: 1;
   pointer-events: none;
   transition: opacity 0.45s ease;
-}
-#edgeFrame i {
-  position: absolute;
-  display: block;
+  border-radius: 20px;
   backdrop-filter: blur(var(--edge-blur, 7px)) saturate(1.25) brightness(0.8);
   -webkit-backdrop-filter: blur(var(--edge-blur, 7px)) saturate(1.25)
     brightness(0.8);
-}
-.edge-top {
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 15%;
-  -webkit-mask-image: linear-gradient(to bottom, #000 40%, transparent);
-  mask-image: linear-gradient(to bottom, #000 40%, transparent);
-}
-.edge-bottom {
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 15%;
-  -webkit-mask-image: linear-gradient(to top, #000 40%, transparent);
-  mask-image: linear-gradient(to top, #000 40%, transparent);
-}
-.edge-left {
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 11%;
-  -webkit-mask-image: linear-gradient(to right, #000 40%, transparent);
-  mask-image: linear-gradient(to right, #000 40%, transparent);
-}
-.edge-right {
-  right: 0;
-  top: 0;
-  bottom: 0;
-  width: 11%;
-  -webkit-mask-image: linear-gradient(to left, #000 40%, transparent);
-  mask-image: linear-gradient(to left, #000 40%, transparent);
+  background: rgba(0, 0, 0, var(--edge-shade, .14));
+  -webkit-mask-image: radial-gradient(ellipse farthest-side at center, transparent calc(100% - var(--edge-width, 22%)), #000 100%);
+  mask-image: radial-gradient(ellipse farthest-side at center, transparent calc(100% - var(--edge-width, 22%)), #000 100%);
 }
 #stage.edge-off #edgeFrame {
   opacity: 0;
@@ -2029,21 +2016,9 @@ body.lowfx #dashMode {
   backdrop-filter: blur(6px) saturate(1) brightness(0.9) !important;
   -webkit-backdrop-filter: blur(6px) saturate(1) brightness(0.9) !important;
 }
-body.lowfx #edgeFrame i {
+body.lowfx #edgeFrame {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-}
-body.lowfx .edge-top {
-  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.32), transparent);
-}
-body.lowfx .edge-bottom {
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.32), transparent);
-}
-body.lowfx .edge-left {
-  background: linear-gradient(to right, rgba(0, 0, 0, 0.28), transparent);
-}
-body.lowfx .edge-right {
-  background: linear-gradient(to left, rgba(0, 0, 0, 0.28), transparent);
 }
 @media (max-width: 760px) {
   .tiles {
