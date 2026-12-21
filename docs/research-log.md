@@ -361,3 +361,27 @@ returns only. That same ships-from-within-AU check now gates the Amazon
 AU listings too (JEESTON `B0H8SWJRF5`, GreenTouch `B08NV7WKCZ`): confirm
 the unit ships domestically before paying. ADM (AU company, made-to-order
 in AU) is unaffected. Shortlist tiers updated in hardware.md.
+
+**2026-12-21: JEESTON seller answers the DDC/CEC question — no.**
+Amazon-chat reply (to: DDC/CI MCCS or HDMI-CEC standby/wake? VCP 0x10
+brightness / 0xD6 power? can a computer change brightness, standby and
+wake over HDMI?): "our technical team has tested it, and unfortunately,
+it seems that we are unable to support this feature at the moment. If
+this feature is essential for your needs, you may cancel the order."
+Recorded as: DDC/CEC **absent per seller** (CEC was already assumed
+absent; DDC was TBC). Caveats: seller chat on this listing has been
+boilerplate before (Ethernet in the connectivity list, retracted CEC
+claim), and the answer does not address the behaviour that actually
+matters for our primary blanking path — what the monitor does when
+HDMI signal simply disappears (`wlr-randr --off` → no-signal standby
+vs "No signal" OSD loop). Definitive test on arrival is a PC-side
+`ddcutil detect`/`getvcp 10` bench (5 min), which also settles whether
+the RK3566 I2C5 DDC-reroute would have anything to talk to.
+Decision recorded in hardware.md: conditional keep — the unit stays
+only if Linux USB-HID touch works **and** no-signal standby passes
+(≲1 W, dark, wake ≤5 s, 10/10) or smart-plug auto-on-after-AC-loss
+passes ×5; brightness is CSS-dimming (shipped) with IR/controller-
+board-swap as optional later hacks. If both power paths fail (or
+touch is not HID): return in window, fall back to Dell P2424HT
+(AU$534.60, documented DDC/CI + Linux touch, 23.8″) and prove the
+I2C5 overlay against its real DDC implementation.

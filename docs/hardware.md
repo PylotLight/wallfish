@@ -63,7 +63,7 @@ Full research + Amazon-chat fact-check:
 
 | Candidate | Panel | Touch / Linux | Power control | Price snapshot | Verdict |
 |---|---|---|---|---|---|
-| **JEESTON 32″ FHD IPS** (Amazon AU `B0H8SWJRF5`) | IPS per title, FHD, ~300 nit claimed; listing dims 75.4×44.9×4.2 cm, model no. "03", 1-yr warranty, origin China (listing fields — still unverified; connectivity list even claims Ethernet, likely boilerplate) | PCAP 10-pt USB; HID/driverless expected, verify IC | **No CEC evidence anywhere**; DDC/CI, IR codes, auto-on-after-PSU all TBC via seller | AU$788, Amazon AU returns | **Ordered 2026-12-16 (AU$788, ETA 5–11 Jan) — bench before mounting:** no independent verification found for panel part no., touch controller/Linux HID, VESA, power draw, no-signal standby or auto-on (all seller-claim only; Amazon page returned 503 during checks); buy only if seller confirms those **and** AU dispatch + domestic returns in writing; first-hour bench: `evtest` touch (ABS_MT_*), `ddcutil` on Radxa (± I2C5 overlay), 120 s no-signal standby w/ power meter, AC auto-on ×5, overnight soak — keep packaging until proven |
+| **JEESTON 32″ FHD IPS** (Amazon AU `B0H8SWJRF5`) | IPS per title, FHD, ~300 nit claimed; listing dims 75.4×44.9×4.2 cm, model no. "03", 1-yr warranty, origin China (listing fields — still unverified; connectivity list even claims Ethernet, likely boilerplate) | PCAP 10-pt USB; HID/driverless expected, verify IC | **Seller confirmed 2026-12-21 (Amazon chat): technical team tested DDC/CI (VCP 0x10 brightness / 0xD6 power) and HDMI-CEC standby/wake — unsupported, cancel invited if essential.** Treat DDC/CEC as absent pending a contradicting PC-side bench. Remaining paths: no-signal standby after output-off (seller was not asked / did not answer this — separate firmware behaviour), smart-plug AC + verified auto-on, IR only if a receiver exists (TBC), controller-board swap (last resort) | AU$788, Amazon AU returns | **Ordered 2026-12-16 (AU$788, ETA 5–11 Jan) — conditional keep, bench before mounting:** the DDC/CEC answer alone does not kill the project (primary blanking was always output-off → no-signal standby, and Radxa DDC was already blocked pending the unproven I2C5 overlay; brightness falls back to shipped CSS dimming), but it removes hardware-brightness-over-HDMI from this unit's plan. **Keep only if** touch is Linux USB-HID **and** at least one power path passes: (a) 120 s output-off → backlight fully dark, ≲1 W, wake ≤5 s, 10/10 cycles, or (b) smart-plug AC-loss auto-on ×5 with settings retained. First-hour bench: PC-side `ddcutil detect`/`getvcp 10` (definitive vs seller boilerplate; if DDC answers, the I2C5 path revives), `evtest` touch (ABS_MT_*), no-signal standby w/ power meter, AC auto-on ×5, IR-receiver check, overnight soak — keep packaging until proven. **If both power paths fail, or touch is not Linux HID: return in window → Dell P2424HT.** |
 | **ADM LISS-WM-32-PC** (shop.admtech.com.au) | 1080p, 350 cd/m², substrate unstated | PCAP 10-pt, HDMI AD board; HID TBC | TBC | AU$772.63 + shipping, **made-to-order 8 weeks** | Tier 1/2 — genuinely local (AU company/support/warranty); needs datasheet answers (IPS? viewing angle? watts? VESA?); **special orders excluded from change-of-mind returns** (warranty intact) — best technical enquiry: ask ADM (1300 236 467) about an RS-232/USB-controllable controller board, which would bypass the Radxa DDC/CI blocker |
 | **GreenTouch GT-TM-3202C-CTW-HD** (Amazon AU `B08NV7WKCZ`) | LCD (substrate unstated), FHD, 1200:1, glossy front | PCAP 1–10pt USB, EETI or ILITEK per mfr datasheet, Linux explicitly supported (exact Amazon revision TBC) | TBC | Amazon AU listing (price/stock-from TBC); US$913 Amazon US; AliExpress same-class ~US$381+ship | Tier 2 — manufacturer datasheet (related 3202C variants): 400 cd/m², 1200:1, EETI/ILITEK PCAP with stated Linux support, ~40 W, **12.6 kg** (heavier than earlier notes — confirm exact Amazon revision/drawing); glossy reflections are the art-display con. AU-stocking check applies |
 | **Dell P2424HT 23.8″** (Dell AU) | IPS anti-glare, 99% sRGB, FHD; 18 W on / 0.5 W standby / 0.3 W off (Dell specs) | PCAP, **explicit Linux multitouch (3-point)** per Dell manual/support, DDC/CI stated, VESA 100×100, 3-yr warranty | AU$534.60 (Dell AU) | **Best-documented alternative (Astra re-check 15 Dec):** only candidate with verified Linux touch + IPS + warranty; compromise is size (~45% less area than 32″) — cardboard mock-up first; DDC standby behaviour still to prove on Radxa |
@@ -104,21 +104,42 @@ fails — `wlr-randr --output <conn> --off` (output *management*, which Cage
 does implement) is the testable blanking path, and what the monitor then
 does on signal loss (true standby vs "No signal" OSD loop vs backlight
 stays on) is per-model and unverified for the JEESTON. The Zero 3W
-schematic/DT do wire HDMI CEC (`HDMI_TX_CEC_PORT`) — runtime + monitor
-support both unproven; don't buy a USB-CEC adapter (~AU$70–80) blind.
-Ranked blanking paths for this pairing (if the I2C5 DDC reroute is proven on your image, verified DDC
-brightness + reversible standby jumps to #1): **(1)** output-off via
+schematic/DT do wire HDMI CEC (`HDMI_TX_CEC_PORT`) — runtime unproven,
+and per the **2026-12-21 seller answer the JEESTON sink implements
+neither CEC nor DDC/CI** ("technical team has tested it… unable to
+support this feature"; whether that covers the separate no-signal
+standby behaviour was not asked). Don't buy a USB-CEC adapter
+(~AU$70–80): there is no sink-side CEC to talk to on this unit.
+Seller chat is boilerplate-grade evidence (earlier CEC claim was
+already retracted), so the PC-side `ddcutil` bench on arrival is the
+definitive test — if DDC answers from a PC despite the seller, the
+I2C5 reroute path revives; if not, it is closed for this model.
+Ranked blanking paths for this pairing (if the I2C5 DDC reroute is proven on your image *and* a
+DDC-capable monitor is used, verified DDC brightness + reversible
+standby jumps to #1 — neither holds for the JEESTON per seller):
+**(1)** output-off via
 `wlr-randr` (or `wlopm` on a compositor that implements it, e.g. labwc) +
 monitor auto-standby on signal loss (accept only if backlight fully dark,
-standby ideally ≤1 W, wake ≤5 s, 10/10 cycles); **(2)** smart plug on the
+standby ideally ≤1 W, wake ≤5 s, 10/10 cycles) — **this is now the
+make-or-break JEESTON test**; **(2)** smart plug on the
 monitor's AC only + *verified* auto-on and settings retention (most
 dependable overnight path; whole-system standby incl. plug must be
 measured — "~0.4 W" was unverified — and touch-wake is lost while
-unpowered); **(3)** documented RS-232/USB monitor control if offered
+unpowered unless the plug itself is portal/MQTT-controllable, e.g.
+Shelly/Tasmota, in which case portal wake still works); **(3)**
+documented RS-232/USB monitor control if offered
 (promote to #1 if available — ask ADM); (4) CEC only if proven at the
-sink; (5) IR blaster. **Hardware brightness over HDMI has no verified
-path on the Zero 3W today** (barring the I2C5 reroute) — accept fixed backlight + CSS dimming, or
-solve it source-side. Touch "response time" marketing (5 ms vs 30 ms)
+sink (dead on JEESTON per seller); (5) IR blaster (only if the unit
+has an IR receiver — unlisted, bench-check); (6) generic controller-
+board swap for the panel's LVDS/eDP interface (last resort: teardown
+to identify the panel part, ~AU$50–100 board, touch usually survives
+as a separate USB controller — only worth it if panel/touch prove
+excellent and size justifies the surgery).
+**Hardware brightness over HDMI has no verified path on the Zero 3W
+today** (barring the I2C5 reroute, and none at all on the JEESTON per
+seller) — for this unit accept fixed backlight + shipped CSS dimming
+(artwork-scoped, perceptually effective at night, backlight/power
+unchanged while awake), or solve it source-side. Touch "response time" marketing (5 ms vs 30 ms)
 establishes neither latency nor report rate — measure with `evtest`.
 
 **Kogan 32″ Frameo frame (AU$439, Kogan AU):** verified specs — IPS FHD
