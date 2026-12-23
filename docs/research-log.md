@@ -703,3 +703,38 @@ the 16 GB microSD (`SU16G`, `mmcblk1`) with eMMC (`mmcblk0`) untouched:
 - **Diagnostics & footprint:** Added `g_cdc` USB-C OTG gadget (`usb0`
   `10.77.0.2/24` + `/dev/cu.usbmodem*` root serial console) and persistent
   `/boot/boot-diag.log`. Total RAM used after boot: **96 MB** / `3,733 MB`.
+
+### Challenge 01 resolved + Blood fullscreen kiosk + DTS antenna patch (2026-12-24)
+
+Ran Blood `v0.0.19` (`BLOOD_CPU=generic`) native ARM64 binaries directly on the
+Radxa ZERO 3W under Buildroot Linux `6.18.70` / Mesa `26.2.8` / Cage:
+
+- **`blood ui` (`wgpu-native v29`) verdict on Mali-G52:**
+  - `wgpu-native`'s Vulkan backend rejects PanVK v7 (`vulkan found no adapters`,
+    even with `MESA_VK_VERSION_OVERRIDE=1.1/1.2/1.3`).
+  - Allowing `wgpu-native` GLES (`WGPUBackendType_Undefined` in
+    `pkg/ui/linux/wgpu_linux.c`) binds Mali-G52 Panfrost GLES 3.1 headlessly,
+    but hits two hard blockers: Panfrost GLES 3.1 lacks
+    `DownlevelFlags(VERTEX_STORAGE)` needed by `pkg/ui`'s vertex-stage storage
+    buffers, and `wgpu-hal` GLES rejects Wayland `wl_surface` (`gl not
+    compatible with provided surface`).
+- **Hardware-accelerated Blood on Mali-G52 proven via Wayland-EGL + GLES 3.1:**
+  - Built a standalone `105 KB` Blood `0.0.19` fullscreen kiosk binary
+    (`bloodos/kiosk/`, `main.blood` + `wayland_gles.c` via Blood `extern service`
+    FFI) targeting `wayland-client` + `wayland-egl` + `EGL 1.5` + `GLES 3.0`.
+  - Verified live inside Cage: **`Mali-G52 r1 MC1 (Panfrost)`**,
+    `OpenGL ES 3.1 Mesa 26.2.8`, `1280x720`, **60 frames in 950–966 ms (~62–63 FPS)**.
+  - Guidance for our Blood native app framework: target **`wayland-egl` +
+    `EGL 1.5` + `OpenGL ES 3.1`** on RK3566/Mali-G52 rather than `wgpu-native`
+    Vulkan 1.1.
+- **Fullscreen kiosk auto-boot:** Added `S90kiosk` + swappable
+  `/etc/wallfish-kiosk.conf` (`KIOSK_BIN=/usr/bin/wallfish-kiosk`). Waits cleanly
+  with zero churn when headless and auto-launches fullscreen `cage -s` as soon as
+  an HDMI/DRM display is connected.
+- **Kernel DTS RF antenna fix:** Replaced the userspace sysfs workaround with
+  `board/bloodos/patches/linux/0001-arm64-dts-rockchip-radxa-zero-3w-onboard-antenna.patch`
+  (`&gpio3` `gpio-hog` for `wifi-ant-rf2-en` `RK_PD2` out-hi and
+  `wifi-ant-rf1-en` `RK_PD3` out-lo). Verified in `/sys/kernel/debug/gpio` after
+  cold reboot with `-57 dBm` Wi-Fi (`192.168.1.77`) and clean SSH.
+- **Final image:** `sdcard.img` (`716M`,
+  `sha256: 0354b79d75d4eea6c5225ee0c74a3af4baec548aef62da9fb469fdacb49da8b2`).

@@ -94,6 +94,18 @@ If Vulkan proves unreliable, seriously consider contributing an OpenGL ES
 backend to Blood itself — that would benefit considerably more embedded
 Linux hardware.
 
+**Bench verdict (2026-12-24):** Tested live on the Radxa ZERO 3W (Linux
+`6.18.70`, Mesa `26.2.8`, Blood `v0.0.19`, `wgpu-native v29`). PanVK on
+Mali-G52 (Bifrost v7) exposes Vulkan `1.0.354` behind
+`PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1` and is rejected by `wgpu-native`
+(`vulkan found no adapters`, even with `MESA_VK_VERSION_OVERRIDE`);
+`wgpu-native`'s GLES path also fails on Mali-G52 (`VERTEX_STORAGE` unsupported
+on Panfrost GLES 3.1; no `wl_surface` support). **Direct `wayland-egl` +
+`EGL 1.5` + `OpenGL ES 3.1` (Panfrost) from a Blood `0.0.19` binary inside
+Cage succeeded at ~62–63 FPS (`1280x720`, `Mali-G52 r1 MC1`)** — full record in
+[research-log.md](research-log.md). Target **Wayland-EGL + OpenGL ES 3.1** for
+the native Blood app framework on RK3566.
+
 ### 02 — Native multitouch and gesture recognition (9/10, critical)
 
 A concrete gap in Blood's current implementation: the [Linux Wayland
