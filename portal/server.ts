@@ -20,6 +20,7 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
+  rmSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -67,6 +68,7 @@ const MANAGED =
   (APP_DIR.startsWith("/app") &&
     existsSync("/var/run/secrets/kubernetes.io/serviceaccount/token"));
 const INSTALL_KIND = IS_BINARY ? "binary" : MANAGED ? "kubernetes" : "source";
+const K8S_RELEASES_DIR = MANAGED ? process.env.WALL_K8S_RELEASES_DIR || "" : "";
 function diskPortalDir(): string {
   const exeDir = nodePath.dirname(process.execPath);
   const cands = [
@@ -206,6 +208,7 @@ const DEMO_POST_ALLOW = new Set([
   "/api/light",
   "/api/lifx",
   "/api/wfrac",
+  "/api/device-timer",
   "/api/thermostat",
   "/api/scene",
   "/api/art/favourite",
@@ -364,6 +367,7 @@ interface Settings {
   corner_info_enabled: boolean;
   panel_mac: string;
   routines: Routine[];
+  device_timers: Record<string, { at: number; on: boolean }>;
   fx_quality: string;
   art_online: {
     enabled: boolean;
@@ -456,6 +460,7 @@ const settings: Settings = {
   corner_info_enabled: true,
   panel_mac: "",
   routines: [],
+  device_timers: {},
   fx_quality: "auto",
   art_online: {
     enabled: true,
@@ -646,6 +651,16 @@ function mergeSettings(p: any): void {
     settings.panel_mac = p.panel_mac.trim().slice(0, 32);
   if (["auto", "high", "low"].includes(p.fx_quality))
     settings.fx_quality = p.fx_quality;
+  if (p.device_timers && typeof p.device_timers === "object") {
+    const now = Date.now();
+    const clean: Record<string, { at: number; on: boolean }> = {};
+    for (const [id, t] of Object.entries(p.device_timers as any)) {
+      const at = Number((t as any)?.at);
+      if (typeof id === "string" && id && Number.isFinite(at) && at > now)
+        clean[id.slice(0, 64)] = { at, on: (t as any).on === true };
+    }
+    settings.device_timers = clean;
+  }
   if (Array.isArray(p.routines)) {
     const cleanAction = (a: any): RoutineAction | null => {
       if (!a || typeof a !== "object") return null;
@@ -999,6 +1014,97 @@ function archTag(): string {
     : process.arch === "arm64"
       ? "arm64"
       : "";
+}
+
+// Kubernetes starts the portal through releases/current on its state volume.
+// Extract only expected regular files, never arbitrary paths from the archive.
+async function applyKubernetesUpdate(man: any): Promise<Response> {
+  if (!K8S_RELEASES_DIR)
+    throw new Error(
+      "Self-update is not enabled in this deployment; redeploy with the updated Kubernetes manifest first.",
+    );
+  if (
+    !/^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$/.test(
+      String(man.version || ""),
+    )
+  )
+    throw new Error("Invalid release version");
+  if (!/^[a-f0-9]{64}$/i.test(String(man.sha256 || "")))
+    throw new Error("A SHA-256 checksum is required for Kubernetes updates");
+  const response = await fetch(
+    new URL(String(man.tarball_url), manifestUrl()),
+    {
+      signal: AbortSignal.timeout(120000),
+    },
+  );
+  if (!response.ok)
+    throw new Error(`Release download failed: HTTP ${response.status}`);
+  if (Number(response.headers.get("content-length") || 0) > 16 * 1024 * 1024)
+    throw new Error("Release bundle is too large");
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length > 16 * 1024 * 1024)
+    throw new Error("Release bundle is too large");
+  if (
+    createHash("sha256").update(bytes).digest("hex") !==
+    String(man.sha256).toLowerCase()
+  )
+    throw new Error("Release bundle checksum mismatch");
+  mkdirSync(K8S_RELEASES_DIR, { recursive: true });
+  const stage = mkdtempSync(nodePath.join(K8S_RELEASES_DIR, ".staging-"));
+  let selected = false;
+  try {
+    const archive = nodePath.join(stage, "bundle.tar.gz");
+    writeFileSync(archive, bytes);
+    const files = [
+      "server.ts",
+      "wfrac.ts",
+      "weather.ts",
+      "index.html",
+      "app.ts",
+      "imports.d.ts",
+      "style.css",
+      "portal.json",
+      "package.json",
+    ];
+    for (const name of files) {
+      const { stdout } = await execFileAsync(
+        "tar",
+        ["-xOzf", archive, `portal/${name}`],
+        {
+          encoding: "buffer",
+          maxBuffer: 8 * 1024 * 1024,
+        },
+      );
+      if (!stdout.length) throw new Error(`Release file is empty: ${name}`);
+      writeFileSync(nodePath.join(stage, name), stdout);
+    }
+    const pkg = JSON.parse(
+      readFileSync(nodePath.join(stage, "package.json"), "utf8"),
+    );
+    if (pkg.version !== man.version)
+      throw new Error("Bundle version does not match manifest");
+    unlinkSync(archive);
+    const link = nodePath.join(K8S_RELEASES_DIR, `.current-${randomUUID()}`);
+    symlinkSync(nodePath.basename(stage), link);
+    try {
+      renameSync(link, nodePath.join(K8S_RELEASES_DIR, "current"));
+    } catch (e) {
+      unlinkSync(link);
+      throw e;
+    }
+    selected = true;
+    logEvent(
+      `Kubernetes update staged: ${VERSION} -> ${man.version}; restarting`,
+    );
+    setTimeout(() => process.exit(0), 1000);
+    return jsonRes({
+      ok: true,
+      restarted: true,
+      note: "Update staged; the portal is restarting.",
+    });
+  } finally {
+    if (!selected) rmSync(stage, { recursive: true, force: true });
+  }
 }
 
 // Stage a new compiled release next to the running one and flip
@@ -1875,6 +1981,61 @@ async function wfracApply(dev: Device, changes: StateChanges): Promise<void> {
   await next;
 }
 
+// ------------------------------------------------- per-device power timers
+// One-shot "turn X on/off in N minutes" per device, server-side so reloads
+// and remote changes can't lose them. Persisted with settings; a manual
+// power command for the device cancels its pending timer.
+function clearDeviceTimer(id: string): void {
+  const timers = settings.device_timers || (settings.device_timers = {});
+  if (!timers[id]) return;
+  delete timers[id];
+  saveSettings();
+  state.version++;
+  logEvent(`device timer cleared: ${id}`);
+}
+async function applyDevicePower(dev: Device, on: boolean): Promise<boolean> {
+  if (dev.type === "lifx") {
+    const ack = await lifxSetPower(dev, on, 400);
+    if (ack) dev.on = on;
+    return ack;
+  }
+  if (dev.type === "wfrac") {
+    await wfracApply(dev, { operation: on });
+    return true;
+  }
+  if (dev.command_topic) {
+    dev.on = on;
+    return publish(
+      dev.command_topic,
+      on ? dev.payload_on || "ON" : dev.payload_off || "OFF",
+    );
+  }
+  return false;
+}
+async function deviceTimerTick(): Promise<void> {
+  const now = Date.now();
+  const timers = settings.device_timers || {};
+  for (const [id, t] of Object.entries(timers)) {
+    if (!t || typeof t.at !== "number" || t.at > now) continue;
+    delete timers[id];
+    saveSettings();
+    const dev = devices.get(id);
+    if (!dev) continue;
+    try {
+      const ok = await applyDevicePower(dev, !!t.on);
+      logEvent(
+        `device timer: ${dev.name} -> ${t.on ? "ON" : "OFF"} (${ok ? "ok" : "failed"})`,
+      );
+    } catch (e) {
+      logEvent(
+        `device timer: ${dev.name} -> ${t.on ? "ON" : "OFF"} FAILED — ${e}`,
+      );
+    }
+    state.version++;
+    publishAllState("device-timer");
+  }
+}
+
 async function wfracPollLoop(): Promise<void> {
   const units = [...devices.values()].filter((d) => d.type === "wfrac");
   if (!units.length) return;
@@ -2620,10 +2781,13 @@ function publicState(): any {
     art_interval_seconds: artIntervalSeconds,
     settings_writable: settingsWritable,
     install_kind: INSTALL_KIND,
+    self_update_enabled:
+      INSTALL_KIND !== "kubernetes" || Boolean(K8S_RELEASES_DIR),
     mqtt_host: mqttHost,
     mqtt_port: mqttPort,
     demo: DEMO,
     settings: publicSettings(),
+    device_timers: settings.device_timers || {},
     tv_on: tvOn,
     display_brightness_pct: displayBrightness(),
     update: updateState,
@@ -3231,6 +3395,7 @@ async function handlePost(path: string, req: Request): Promise<Response> {
     const dev = devices.get(String(data.id || ""));
     const on = Boolean(data.on);
     state.last_touch = Math.floor(Date.now() / 1000);
+    if (dev && dev.type !== "climate") clearDeviceTimer(dev.id);
     if (dev && dev.type === "lifx") {
       // Only believe the bulb when it acknowledges: a fire-and-forget toggle
       // made the UI look like it worked while the command went nowhere.
@@ -3280,6 +3445,41 @@ async function handlePost(path: string, req: Request): Promise<Response> {
     logEvent(`light ${data.id} -> ${on ? "ON" : "OFF"} (no device config)`);
     publishAllState("light");
     return jsonRes({ ok: false, error: "unknown device (not in portal.json)" });
+  } else if (path === "/api/device-timer") {
+    const dev = devices.get(String(data.id || ""));
+    if (!dev || dev.type === "climate")
+      return jsonRes({ ok: false, error: "unknown timer-capable device" });
+    const timers = settings.device_timers || (settings.device_timers = {});
+    if (data.clear) {
+      delete timers[dev.id];
+      saveSettings();
+      state.version++;
+      logEvent(`device timer cleared: ${dev.name}`);
+      return jsonRes({ ok: true, id: dev.id, timer: null });
+    }
+    let ms = 0;
+    if (data.at !== undefined) ms = Number(data.at) - Date.now();
+    else if (data.seconds !== undefined) ms = Number(data.seconds) * 1000;
+    else ms = Number(data.minutes) * 60_000;
+    if (!Number.isFinite(ms) || ms <= 0 || ms > 24 * 3600_000)
+      return jsonRes({
+        ok: false,
+        error: "timer must be between 1 minute and 24 hours",
+      });
+    const on = data.on === true;
+    timers[dev.id] = { at: Date.now() + ms, on };
+    saveSettings();
+    state.version++;
+    logEvent(
+      `device timer set: ${dev.name} -> ${on ? "ON" : "OFF"} in ${Math.round(ms / 1000)}s`,
+    );
+    publishAllState("device-timer");
+    return jsonRes({
+      ok: true,
+      id: dev.id,
+      timer: timers[dev.id],
+      device_timers: timers,
+    });
   } else if (path === "/api/lifx") {
     const dev = devices.get(String(data.id || ""));
     const action = String(data.action || "power");
@@ -3287,6 +3487,7 @@ async function handlePost(path: string, req: Request): Promise<Response> {
     if (dev && dev.type === "lifx") {
       let ack = false;
       if (action === "power") {
+        clearDeviceTimer(dev.id);
         const on = Boolean(data.on);
         ack = await lifxSetPower(dev, on, 400);
         if (ack) dev.on = on;
@@ -3385,6 +3586,7 @@ async function handlePost(path: string, req: Request): Promise<Response> {
     }
     if (!Object.keys(changes).length)
       return jsonRes({ ok: false, error: "nothing to change" });
+    if (changes.operation !== undefined) clearDeviceTimer(dev.id);
     try {
       await wfracApply(dev, changes);
       state.version++;
@@ -3594,6 +3796,8 @@ async function handlePost(path: string, req: Request): Promise<Response> {
     await checkForUpdate();
     return jsonRes({ version: VERSION, current: VERSION, update: updateState });
   } else if (path === "/api/update/apply") {
+    const gate = remoteGate(req);
+    if (gate) return gate;
     if (updateState.applying)
       return jsonRes({ ok: false, error: "update already in progress" });
     if (!updateState.latest) await checkForUpdate();
@@ -3607,12 +3811,7 @@ async function handlePost(path: string, req: Request): Promise<Response> {
       updateState.applying = true;
       try {
         if (IS_BINARY) return await applyBinaryUpdate(man);
-        return jsonRes({
-          ok: false,
-          install_kind: "kubernetes",
-          error:
-            "Kubernetes-managed install: update on the server (git pull && ./deploy/apply.sh, or roll the new image/ConfigMap). The pod filesystem is read-only, so the in-app updater can't write it.",
-        });
+        return await applyKubernetesUpdate(man);
       } catch (e) {
         updateState.error = String(e);
         logEvent(`update failed: ${e}`);
@@ -4235,7 +4434,21 @@ const server = Bun.serve({
         const fp = staticFile(p);
         if (fp)
           return new Response(Bun.file(fp), {
-            headers: { "Cache-Control": "no-store" },
+            headers: {
+              "Cache-Control": "no-store",
+              ...(p !== "/style.css" && url.searchParams.has("preview")
+                ? {
+                    // allow-same-origin is required when the remote is behind
+                    // an auth proxy: an opaque-origin frame sends no session
+                    // cookie, so asset requests get redirected to the login
+                    // host and blocked. Isolation comes from the fetch
+                    // override in preview mode (only the read-only art list
+                    // passes through; every mutation stays simulated) and
+                    // the sandbox blocking navigation/popups/forms.
+                    "Content-Security-Policy": `sandbox allow-scripts allow-same-origin; default-src 'none'; script-src ${url.origin}; style-src ${url.origin} 'unsafe-inline'; img-src data: ${url.origin}; connect-src ${url.origin}; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'`,
+                  }
+                : {}),
+            },
           });
       }
       return new Response("not found", { status: 404 });
@@ -4273,4 +4486,7 @@ setInterval(() => {
   void topUpArtReservoir(RESERVOIR_TARGET_UNSEEN, 2).catch(() => {});
 }, 60_000);
 setInterval(routineScheduleTick, 20_000);
+setInterval(() => {
+  void deviceTimerTick();
+}, 5_000);
 setTimeout(() => publishAllState("boot"), 500);

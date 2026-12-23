@@ -140,6 +140,13 @@ bun run --cwd electron shot       # headless screenshot tour (art → gestures �
 
 Tagged releases (`vX.Y.Z`) are built by GitHub Actions: CI typechecks/formats/lints on every push, and a tag produces the source bundle, both Linux appliance tarballs, and an `manifest.json` you can point Settings → Updates at (or serve statically anywhere).
 
+The remote's **Panel preview** runs the current build in a sandbox with sample
+art and simulated devices. Preview controls never change the live panel; other
+remote controls remain live. To preview an unreleased checkout, start a separate
+development server in demo mode and open its `?remote=1` page. The preview shows
+the build serving that page, not changes on another machine. It does not test
+real device integrations or panel hardware rendering.
+
 ## 📚 Docs
 
 - [Architecture](docs/architecture.md) · [Design](docs/design.md) · [Features](docs/features.md) · [Roadmap](docs/roadmap.md)

@@ -25,7 +25,7 @@
       <!-- Edge blur frame: softens/darkens art at the screen edges so the
            clock/weather/status chips sitting there stay readable. -->
       <div id="edgeFrame" aria-hidden="true"></div>
-      <!-- ART (minimal: tap once = overlay, tap again = controls) -->
+      <!-- ART (minimal: tap toggles overlay; swipe up / two-finger tap = controls) -->
       <div id="artMode" class="mode" hidden>
         <div id="artMat">
           <img id="artA" alt="artwork">
@@ -73,8 +73,8 @@
         </div>
       </div>
 
-      <!-- MAIN PANEL: compact slide-up sheet over the art (swipe up / edge
-           swipe / second tap). Tabs: Controls | Apps | Status | Settings;
+      <!-- MAIN PANEL: compact slide-up sheet over the art (swipe up /
+           two-finger tap). Tabs: Controls | Apps | Status | Settings;
            app pages open inside the panel. Server mode stays authoritative
            for blanking; the panel itself is local UI. -->
       <div id="dashMode" class="mode panel-overlay" hidden>
@@ -580,6 +580,20 @@
       </div>
     </header>
     <p id="remoteDemoNote" class="remote-note" hidden>Demo instance — virtual devices only; updates and settings are read-only here. Use your own portal on your LAN for full control.</p>
+
+    <section class="remote-card" id="remotePreview">
+      <h2>Panel preview <span class="muted">· simulated, no device changes</span></h2>
+      <p class="muted remote-note">Preview this portal build full-screen with sample artwork and simulated devices. Changes here are temporary and do not affect the wall panel.</p>
+      <div class="remote-grid">
+        <label class="remote-field">Preview edge strength <input type="range" id="previewStrength" min="0" max="100" value="45"></label>
+        <label class="remote-field">Preview edge width <input type="range" id="previewWidth" min="0" max="100" value="45"></label>
+        <label class="remote-field remote-check"><input type="checkbox" id="previewClock" checked> Preview faded clock</label>
+      </div>
+      <button type="button" id="previewOpen" class="remote-primary">Open full-screen panel preview</button>
+      <p class="muted remote-note">Tap the preview to reveal controls. It previews the version serving this remote, not unreleased code from another machine.</p>
+    </section>
+    <button type="button" id="previewClose" hidden>Close preview ✕</button>
+    <iframe id="previewFrame" title="Simulated wall panel preview" sandbox="allow-scripts allow-same-origin" loading="lazy" hidden></iframe>
 
     <section class="remote-card">
       <h2>Display</h2>

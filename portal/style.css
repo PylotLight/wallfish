@@ -887,6 +887,49 @@ body.remote-mode main {
   height: 22px;
   accent-color: var(--accent, #7ee2a8);
 }
+/* The preview is the panel itself, full-viewport — not an embed in the
+   remote's narrow column. */
+#previewFrame {
+  position: fixed;
+  inset: 0;
+  width: 100dvw;
+  height: 100dvh;
+  border: 0;
+  background: #000;
+  z-index: 9998;
+}
+#previewFrame[hidden],
+#previewClose[hidden] {
+  display: none;
+}
+#previewClose {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 9999;
+  min-height: 44px;
+  padding: 9px 18px;
+  border-radius: 999px;
+}
+body.preview-open {
+  overflow: hidden;
+}
+body.preview-mode #remoteMode {
+  display: none !important;
+}
+body.preview-mode::after {
+  content: "SIMULATED PREVIEW";
+  position: fixed;
+  z-index: 10000;
+  top: 6px;
+  right: 8px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.75);
+  color: white;
+  font: 10px sans-serif;
+  pointer-events: none;
+}
 #setEdgeStrength, #setEdgeWidth {
   width: 180px;
   min-height: 44px;
@@ -900,12 +943,13 @@ body.remote-mode main {
   pointer-events: none;
   transition: opacity 0.45s ease;
   border-radius: 20px;
-  backdrop-filter: blur(var(--edge-blur, 7px)) saturate(1.25) brightness(0.8);
-  -webkit-backdrop-filter: blur(var(--edge-blur, 7px)) saturate(1.25)
-    brightness(0.8);
+  backdrop-filter: blur(var(--edge-blur, 7px))
+    saturate(var(--edge-sat, 1.1)) brightness(var(--edge-bright, 0.95));
+  -webkit-backdrop-filter: blur(var(--edge-blur, 7px))
+    saturate(var(--edge-sat, 1.1)) brightness(var(--edge-bright, 0.95));
   background: rgba(0, 0, 0, var(--edge-shade, .14));
-  -webkit-mask-image: radial-gradient(ellipse farthest-side at center, transparent calc(100% - var(--edge-width, 22%)), #000 100%);
-  mask-image: radial-gradient(ellipse farthest-side at center, transparent calc(100% - var(--edge-width, 22%)), #000 100%);
+  -webkit-mask-image: var(--edge-mask, linear-gradient(transparent, transparent));
+  mask-image: var(--edge-mask, linear-gradient(transparent, transparent));
 }
 #stage.edge-off #edgeFrame {
   opacity: 0;
@@ -1016,6 +1060,44 @@ body[data-theme="mono"] .glass {
 .tile-state {
   color: rgba(255, 255, 255, 0.72);
   font-size: 0.78em;
+}
+.tile-timer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.tile-timer .timer-toggle {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 0.85em;
+}
+.tile-timer .timer-toggle.active {
+  background: color-mix(in srgb, var(--accent, #7ee2a8) 35%, transparent);
+  border-color: color-mix(in srgb, var(--accent, #7ee2a8) 60%, transparent);
+}
+.timer-presets {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.timer-presets[hidden] {
+  display: none;
+}
+.timer-presets button {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 0.85em;
+}
+.remote-device-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.remote-device-wrap .tile-timer {
+  padding: 0 4px;
 }
 .tile.on {
   background: linear-gradient(

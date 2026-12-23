@@ -125,11 +125,25 @@ spec:
       containers:
         - name: kiosk-sim
           image: oven/bun:canary
-          command: ["bun", "run", "/app/server.ts"]
+          command:
+            - sh
+            - -ec
+            - |
+              mkdir -p /state/releases
+              if [ ! -f /state/releases/current/server.ts ]; then
+                seed="$(mktemp -d /state/releases/bootstrap-XXXXXX)"
+                cp /bootstrap/* "$seed/"
+                ln -s "$(basename "$seed")" /state/releases/current.new
+                mv -Tf /state/releases/current.new /state/releases/current
+              fi
+              exec bun run /state/releases/current/server.ts
           env:
             - {name: PORT, value: "8080"}
             - {name: ART_DIR, value: "/art"}
             - {name: PORTAL_STATE_FILE, value: "/state/portal-state.json"}
+            - {name: WALL_MANAGED, value: "1"}
+            - {name: WALL_K8S_RELEASES_DIR, value: "/state/releases"}
+            - {name: WALL_PORTAL_CONFIG, value: "/bootstrap/portal.json"}
             - {name: MQTT_HOST, value: mosquitto}
             - {name: MQTT_PORT, value: "1883"}
             - {name: TZ, value: Australia/Melbourne}
@@ -142,7 +156,7 @@ spec:
             requests: {cpu: 25m, memory: 32Mi}
             limits: {cpu: 200m, memory: 128Mi}
           volumeMounts:
-            - {name: app, mountPath: /app, readOnly: true}
+            - {name: app, mountPath: /bootstrap, readOnly: true}
             # Writable so the portal's online-art proxy disk cache works
             # (bounded prune in server.ts); initContainer seeds photos here.
             - {name: art, mountPath: /art}

@@ -2,6 +2,169 @@
 const $ = (s: string): any => document.querySelector(s);
 const $$ = (s: string): any => document["querySelectorAll"](s);
 
+// Preview is simulated and fail-closed for anything mutating: device,
+// mode, settings and favourite writes stay local. The one exception is
+// artwork — the real (read-only) art list and images are passed through so
+// the preview shows the actual pieces the panel would show.
+const PREVIEW_MODE = new URLSearchParams(location.search).has("preview");
+if (PREVIEW_MODE) {
+  document.body.classList.add("preview-mode");
+  const realFetch = window.fetch.bind(window);
+  const preview: any = {
+    mode: "art",
+    mode_command: { sequence: 0, mode: "art" },
+    version: "preview",
+    idle_seconds: 60,
+    art_interval_seconds: 60,
+    settings: {
+      art_source: "all",
+      art_favourites: [],
+      art_clock_enabled: true,
+      edge_frame_enabled: true,
+      edge_frame_strength: 45,
+      edge_frame_width: 45,
+      overlay_idle_seconds: 12,
+      ui_theme: "glass",
+      news_enabled: false,
+      corner_info_enabled: true,
+      apps_enabled: {},
+      routines: [],
+    },
+    devices: [
+      {
+        id: "preview-light",
+        name: "Sample light",
+        type: "lifx",
+        on: true,
+        available: true,
+        brightness_pct: 70,
+      },
+      {
+        id: "preview-ac",
+        name: "Sample aircon",
+        type: "wfrac",
+        on: false,
+        available: true,
+        ac_mode: "cool",
+        indoor_temp_c: 23,
+        preset_temp_c: 24,
+      },
+    ],
+    sensors: [],
+    scenes: [],
+    news: [],
+    events: [],
+    weather: null,
+    device_timers: {},
+  };
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url,
+      location.href,
+    );
+    const method = (
+      init?.method || (input instanceof Request ? input.method : "GET")
+    ).toUpperCase();
+    let result: any;
+    let status = 200;
+    let body: any = {};
+    try {
+      body = JSON.parse(String(init?.body || "{}"));
+    } catch {}
+    if (method === "GET" && url.pathname === "/api/state") result = preview;
+    else if (method === "GET" && url.pathname === "/api/artlist")
+      return realFetch(input, init);
+    else if (method === "POST" && url.pathname === "/api/device-timer") {
+      if (body.clear) delete preview.device_timers[body.id];
+      else
+        preview.device_timers[body.id] = {
+          at: Date.now() + Number(body.minutes || 0) * 60000,
+          on: body.on === true,
+        };
+      result = { ok: true, timer: preview.device_timers[body.id] || null };
+    } else if (method === "POST" && url.pathname === "/api/settings") {
+      Object.assign(preview.settings, body.settings || {});
+      result = { ok: true };
+    } else if (method === "POST" && url.pathname === "/api/mode") {
+      if (["art", "dashboard", "off"].includes(body.mode)) {
+        preview.mode = body.mode;
+        preview.mode_command = {
+          sequence: preview.mode_command.sequence + 1,
+          mode: body.mode,
+        };
+      }
+      result = { ok: true };
+    } else if (
+      method === "POST" &&
+      ["/api/light", "/api/lifx", "/api/wfrac"].includes(url.pathname)
+    ) {
+      const device = preview.devices.find((d) => d.id === body.id);
+      if (device && typeof body.on === "boolean") device.on = body.on;
+      if (
+        device &&
+        body.action === "temp" &&
+        typeof body.preset_temp_c === "number"
+      )
+        device.preset_temp_c = body.preset_temp_c;
+      if (device && body.action === "mode") device.ac_mode = body.mode;
+      if (device && body.action === "fan") device.fan = body.fan;
+      result = { ok: true };
+    } else if (method === "POST" && url.pathname === "/api/art/favourite") {
+      const favs = new Set<string>(preview.settings.art_favourites || []);
+      if (typeof body.url === "string") {
+        if (body.favourite) favs.add(body.url);
+        else favs.delete(body.url);
+      }
+      preview.settings.art_favourites = [...favs];
+      result = {
+        ok: true,
+        favourites: [...favs],
+        favourite: body.favourite === true,
+      };
+    } else if (
+      method === "POST" &&
+      ["/api/touch", "/api/art/seen", "/api/event"].includes(url.pathname)
+    ) {
+      if (url.pathname === "/api/touch" && preview.mode === "off")
+        preview.mode = "art";
+      result = { ok: true };
+    } else {
+      status = 403;
+      result = { ok: false, error: "Unavailable in isolated preview" };
+    }
+    return new Response(JSON.stringify(result), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as typeof fetch;
+  window.addEventListener("message", (event) => {
+    if (
+      event.source !== window.parent ||
+      event.data?.type !== "wallfish-preview-settings"
+    )
+      return;
+    const values = event.data.settings || {};
+    for (const key of ["edge_frame_strength", "edge_frame_width"]) {
+      if (typeof values[key] === "number" && Number.isFinite(values[key]))
+        preview.settings[key] = Math.max(0, Math.min(100, values[key]));
+    }
+    if (typeof values.art_clock_enabled === "boolean")
+      preview.settings.art_clock_enabled = values.art_clock_enabled;
+    // Apply immediately; the next poll would otherwise lag the sliders.
+    try {
+      applyEdgeFrame(preview.settings);
+      stage.classList.toggle(
+        "clock-off",
+        preview.settings.art_clock_enabled === false,
+      );
+    } catch {}
+  });
+}
+
 // Hardware profiles: panel/host watts are estimates for budgeting, labelled as such in UI.
 const PROFILES = {
   radxa32: {
@@ -108,6 +271,7 @@ function iconSvg(name) {
 // Panel-only mode: inside Electron (preload bridge), ?kiosk=1, or browser fullscreen.
 function syncPanelOnly() {
   const on =
+    PREVIEW_MODE ||
     Boolean((window as any).kioskAPI) ||
     new URLSearchParams(location.search).has("kiosk") ||
     Boolean(document.fullscreenElement);
@@ -119,7 +283,43 @@ document.addEventListener("fullscreenchange", syncPanelOnly);
 // Remote console mode (?remote=1): phone/laptop control surface instead of
 // the touchscreen stage. The portal server is authoritative, so everything
 // done here applies to the wall panel live (see initRemote/renderRemote).
-const REMOTE_MODE = new URLSearchParams(location.search).has("remote");
+// Preview wins over remote: an auth proxy can mangle query params, and a
+// preview frame must never boot back into the remote UI (which would nest).
+const REMOTE_MODE =
+  !PREVIEW_MODE && new URLSearchParams(location.search).has("remote");
+if (REMOTE_MODE) {
+  const frame = $("#previewFrame");
+  const closeBtn = $("#previewClose");
+  const sendPreviewSettings = () => {
+    frame?.contentWindow?.postMessage(
+      {
+        type: "wallfish-preview-settings",
+        settings: {
+          edge_frame_strength: Number($("#previewStrength").value),
+          edge_frame_width: Number($("#previewWidth").value),
+          art_clock_enabled: $("#previewClock").checked,
+        },
+      },
+      "*",
+    );
+  };
+  const setPreviewOpen = (open: boolean) => {
+    if (!frame) return;
+    if (open && !frame.getAttribute("src")) frame.src = "/?preview=1&kiosk=1";
+    frame.hidden = !open;
+    if (closeBtn) closeBtn.hidden = !open;
+    document.body.classList.toggle("preview-open", open);
+    if (open) sendPreviewSettings();
+  };
+  $("#previewOpen")?.addEventListener("click", () => setPreviewOpen(true));
+  closeBtn?.addEventListener("click", () => setPreviewOpen(false));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && frame && !frame.hidden) setPreviewOpen(false);
+  });
+  for (const id of ["#previewStrength", "#previewWidth", "#previewClock"])
+    $(id)?.addEventListener("input", sendPreviewSettings);
+  frame?.addEventListener("load", sendPreviewSettings);
+}
 
 // Client-side UI prefs (persisted in localStorage; server persists idle/art-interval).
 const uiPrefs = { mat: false };
@@ -345,9 +545,11 @@ function applyPresenceUI(on) {
       : "Simulate: someone walks up";
 }
 
-// --- touch: first tap on art shows the overlay; second tap goes to controls.
-// Server stays in art mode for overlay taps (intent:"overlay"); only the
-// controls intent switches mode. Overlay auto-hides after the configured idle.
+// --- touch: a tap on art toggles the overlay (show, then hide back to clean
+// art). Controls are deliberate: swipe up, a two-finger tap, or the overlay
+// dock buttons. Server stays in art mode for overlay taps
+// (intent:"overlay"); only the controls intent switches mode. Overlay
+// auto-hides after the configured idle.
 // (A QUICK second tap — double-tap — favourites the piece instead; that is
 // intercepted in the gesture handler below before onTouch is reached.)
 let overlayShown = false;
@@ -414,9 +616,12 @@ function onTouch(source: string, ev?: any) {
   } catch (e) {
     /* browser-only */
   }
-  const inOverlay = Boolean(
+  // Interactive chrome keeps the overlay up (its own handlers run); a tap
+  // on the overlay backdrop or bare artwork toggles the overlay instead.
+  const onInteractiveChrome = Boolean(
     ev?.target?.closest?.(
-      "#artOverlay, #dashMode, #notifSheet, #osk, #cornerInfo, #artWeatherBox",
+      "#artOverlay button, #artOverlay select, #artOverlay input, #artOverlay a, " +
+        "#dashMode, #notifSheet, #osk, #cornerInfo, #artWeatherBox",
     ),
   );
   // The panel is local UI, so backdrop tap semantics are the same whether
@@ -426,7 +631,7 @@ function onTouch(source: string, ev?: any) {
   // single tap after closing the panel skipped the overlay entirely and
   // popped the panel straight back up.
   if (serverMode === "art" || serverMode === "dashboard") {
-    if (inOverlay) {
+    if (onInteractiveChrome) {
       resetOverlayTimer();
       post("/api/touch", { source, intent: "overlay" });
       return;
@@ -436,11 +641,11 @@ function onTouch(source: string, ev?: any) {
       post("/api/touch", { source, intent: "overlay" });
       return;
     }
-    // Second tap: panel over the art (server also flips to dashboard, which
-    // renderView maps to the same panel — no mode/route desync possible).
+    // Second tap dismisses the overlay back to clean art. Controls are
+    // reached deliberately: swipe up, a two-finger tap, or the overlay's
+    // own dock buttons — never by escalating a plain tap.
     hideOverlay();
-    openPanel("controls");
-    post("/api/touch", { source, intent: "controls" });
+    post("/api/touch", { source, intent: "overlay" });
     return;
   }
   openPanel("controls");
@@ -614,6 +819,78 @@ function tileStateText(d) {
   if (d.type === "lock") return d.on ? "locked" : "unlocked";
   return d.on ? "on" : "off";
 }
+const TIMER_PRESETS = [5, 10, 20, 30, 60];
+function deviceTimerOf(s: any, id: string) {
+  return s?.device_timers?.[id] || null;
+}
+function timerLabel(t: any, d: any): string {
+  if (!t) return `⏱ ${d.on ? "Off" : "On"} in…`;
+  const ms = t.at - Date.now();
+  if (ms <= 0) return `⏱ ${t.on ? "On" : "Off"} now`;
+  const mins = Math.ceil(ms / 60000);
+  const dur =
+    mins < 60
+      ? `${mins}m`
+      : `${Math.floor(mins / 60)}h${mins % 60 ? ` ${mins % 60}m` : ""}`;
+  return `⏱ ${t.on ? "On" : "Off"} in ${dur} ✕`;
+}
+function timerControlHtml(d: any): string {
+  const t = deviceTimerOf(serverState, d.id);
+  return `<div class="tile-timer" data-timer-wrap="${d.id}">
+    <button type="button" class="timer-toggle" data-timer-toggle><span data-timer-label>${timerLabel(t, d)}</span></button>
+    <span class="timer-presets" data-timer-presets hidden>${TIMER_PRESETS.map(
+      (m) => `<button type="button" data-timer-minutes="${m}">${m}m</button>`,
+    ).join(
+      "",
+    )}<button type="button" data-timer-cancel${t ? "" : " hidden"}>Cancel</button></span>
+  </div>`;
+}
+function wireTimerControls(root: any, d: any) {
+  const toggle = root.querySelector("[data-timer-toggle]");
+  const presets = root.querySelector("[data-timer-presets]");
+  toggle?.addEventListener("click", async (ev: any) => {
+    ev.stopPropagation();
+    if (presets) presets.hidden = !presets.hidden;
+  });
+  presets
+    ?.querySelectorAll("[data-timer-minutes]")
+    .forEach((btn: HTMLElement) => {
+      btn.addEventListener("click", async (ev: any) => {
+        ev.stopPropagation();
+        const cur =
+          (serverState?.devices || []).find((x: any) => x.id === d.id) || d;
+        const existing = deviceTimerOf(serverState, d.id);
+        const on = existing ? existing.on : !cur.on;
+        await cmd("/api/device-timer", {
+          id: d.id,
+          minutes: Number(btn.dataset.timerMinutes),
+          on,
+        });
+        if (presets) presets.hidden = true;
+        poll();
+      });
+    });
+  presets
+    ?.querySelector("[data-timer-cancel]")
+    ?.addEventListener("click", async (ev: any) => {
+      ev.stopPropagation();
+      await cmd("/api/device-timer", { id: d.id, clear: true });
+      if (presets) presets.hidden = true;
+      poll();
+    });
+}
+function refreshTimerControls(root: any, s: any, d: any) {
+  const wrap = root.querySelector?.(`[data-timer-wrap="${d.id}"]`);
+  if (!wrap) return;
+  const t = deviceTimerOf(s, d.id);
+  const label = wrap.querySelector("[data-timer-label]");
+  if (label) label.textContent = timerLabel(t, d);
+  wrap
+    .querySelector("[data-timer-toggle]")
+    ?.classList.toggle("active", Boolean(t));
+  const cancel = wrap.querySelector("[data-timer-cancel]");
+  if (cancel) cancel.hidden = !t;
+}
 function buildTiles(s) {
   const wrap = $("#tiles");
   wrap.innerHTML = "";
@@ -641,7 +918,8 @@ function buildTiles(s) {
         <span class="thermo ac-preset"><button type="button" data-ac-step="-0.5" aria-label="setpoint down">−</button><b data-ac-preset>${fmtT(d.preset_temp_c)}</b><button type="button" data-ac-step="0.5" aria-label="setpoint up">+</button></span>
         <div class="ac-chips">${AC_MODES.map((m) => chip("mode", m, d.ac_mode === m, m)).join("")}</div>
         <div class="ac-chips">${AC_FANS.map((f) => chip("fan", f, d.fan === f, f === "auto" ? "auto fan" : `fan ${f}`)).join("")}</div>
-        <span class="tile-state" data-ac-state>${tileStateText(d)}</span>`;
+        <span class="tile-state" data-ac-state>${tileStateText(d)}</span>
+        ${timerControlHtml(d)}`;
       const cur = () =>
         (serverState?.devices || []).find((x) => x.id === d.id) || d;
       div
@@ -696,6 +974,7 @@ function buildTiles(s) {
           poll();
         });
       });
+      wireTimerControls(div, d);
       wrap.appendChild(div);
     } else if (d.type === "lifx") {
       const div = document.createElement("div");
@@ -712,7 +991,8 @@ function buildTiles(s) {
           <button type="button" class="temp-chip" data-lifx-temp="2200">2200K</button>
           <button type="button" class="temp-chip" data-lifx-temp="2700">2700K</button>
           <button type="button" class="temp-chip" data-lifx-temp="4000">4000K</button>
-        </div>`;
+        </div>
+        ${timerControlHtml(d)}`;
       div
         .querySelector("[data-lifx-power]")!
         .addEventListener("click", async (ev) => {
@@ -751,6 +1031,7 @@ function buildTiles(s) {
           poll();
         });
       });
+      wireTimerControls(div, d);
       wrap.appendChild(div);
     } else {
       const b = document.createElement("button");
@@ -840,6 +1121,7 @@ function updateTiles(s) {
       );
       const st = el.querySelector("[data-ac-state]");
       if (st) st.textContent = tileStateText(d);
+      refreshTimerControls(el, s, d);
     } else if (d.type === "climate") {
       const v = el.querySelector(".thermo-val");
       if (v) v.textContent = `${(d.value ?? 21).toFixed(1)}${d.unit || ""}`;
@@ -850,6 +1132,7 @@ function updateTiles(s) {
       const range = el.querySelector<HTMLInputElement>("[data-lifx-bright]");
       if (range && d.brightness_pct != null && document.activeElement !== range)
         range.value = d.brightness_pct;
+      refreshTimerControls(el, s, d);
     }
   }
   for (const sn of s.sensors || []) {
@@ -1155,20 +1438,42 @@ for (const [sel, key] of [
     }),
   );
 }
+let edgeFrameSettings: any = {};
 function applyEdgeFrame(st: any) {
+  edgeFrameSettings = st;
   const strength = Math.max(
     0,
     Math.min(100, Number(st.edge_frame_strength ?? 45)),
   );
   const width = Math.max(0, Math.min(100, Number(st.edge_frame_width ?? 45)));
-  stage.style.setProperty("--edge-blur", `${strength * 0.14}px`);
-  stage.style.setProperty("--edge-shade", String(strength * 0.0032));
-  stage.style.setProperty("--edge-width", `${width * 0.5}%`);
+  // Interpolate every part of the effect from strength along a soft curve.
+  // Fixed saturate/brightness at low blur radii is what made low values snap
+  // to a strong-looking edge; here 10% is barely-visible and 100% is full.
+  const s = strength / 100;
+  const curve = Math.pow(s, 1.5);
+  stage.style.setProperty("--edge-blur", `${(curve * 16).toFixed(2)}px`);
+  stage.style.setProperty("--edge-sat", String(1 + 0.22 * curve));
+  stage.style.setProperty("--edge-bright", String(1 - 0.16 * curve));
+  stage.style.setProperty("--edge-shade", String(0.2 * Math.pow(s, 1.8)));
+  // A feathered rounded rectangle keeps the clear area parallel to the
+  // display edges, unlike an elliptical radial gradient on wide screens.
+  const w = stage.clientWidth;
+  const h = stage.clientHeight;
+  if (w && h && width) {
+    const edge = Math.min(w, h) * width * 0.0012;
+    const inset = edge * 0.8;
+    const radius = edge * 1.25;
+    const feather = Math.max(0.5, edge * 0.45);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><defs><filter id="soft" x="-1" y="-1" width="3" height="3" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${feather}"/></filter><mask id="frame" maskUnits="userSpaceOnUse"><rect width="${w}" height="${h}" fill="white"/><rect x="${inset}" y="${inset}" width="${Math.max(0, w - 2 * inset)}" height="${Math.max(0, h - 2 * inset)}" rx="${radius}" fill="black" filter="url(#soft)"/></mask></defs><rect width="${w}" height="${h}" fill="white" mask="url(#frame)"/></svg>`;
+    const mask = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+    stage.style.setProperty("--edge-mask", mask);
+  }
   stage.classList.toggle(
     "edge-off",
     st.edge_frame_enabled === false || !strength || !width,
   );
 }
+new ResizeObserver(() => applyEdgeFrame(edgeFrameSettings)).observe(stage);
 for (const [selector, key] of [
   ["#setEdgeStrength", "edge_frame_strength"],
   ["#setEdgeWidth", "edge_frame_width"],
@@ -2251,7 +2556,7 @@ function applyServerSettings(s) {
     ust.textContent = !upd.configured
       ? "No update source configured"
       : upd.available
-        ? `v${upd.latest.version} available${s.install_kind === "kubernetes" ? " — update on the server (deploy/apply.sh); the panel pod can't self-update" : ""}`
+        ? `v${upd.latest.version} available${s.install_kind === "kubernetes" && !s.self_update_enabled ? " — redeploy once to enable self-update" : ""}`
         : upd.error
           ? `check failed: ${upd.error}`
           : upd.checked_at
@@ -2581,7 +2886,16 @@ function renderRemoteDevices(s: any) {
       } else {
         b.classList.add("static");
       }
-      wrap.appendChild(b);
+      if (d.type === "lifx" || d.type === "wfrac") {
+        const holder = document.createElement("div");
+        holder.className = "remote-device-wrap";
+        holder.appendChild(b);
+        holder.insertAdjacentHTML("beforeend", timerControlHtml(d));
+        wireTimerControls(holder, d);
+        wrap.appendChild(holder);
+      } else {
+        wrap.appendChild(b);
+      }
     }
     if (!devs.length)
       wrap.innerHTML = '<p class="muted">No devices configured.</p>';
@@ -2591,6 +2905,7 @@ function renderRemoteDevices(s: any) {
     if (!el) continue;
     el.classList.toggle("on", Boolean(d.on));
     el.querySelector(".rd-state")!.textContent = remoteDeviceState(d);
+    refreshTimerControls(el.closest(".remote-device-wrap") || wrap, s, d);
   }
 }
 function renderRemote(s: any) {
@@ -2713,7 +3028,7 @@ function renderRemote(s: any) {
   if (pStat)
     pStat.textContent =
       upd.available && upd.latest?.version
-        ? `v${upd.latest.version} available${s.install_kind === "kubernetes" ? " — update on the server (deploy); the pod can't self-update" : ""}`
+        ? `v${upd.latest.version} available${s.install_kind === "kubernetes" && !s.self_update_enabled ? " — redeploy once to enable self-update" : ""}`
         : upd.error
           ? `check failed: ${upd.error}`
           : upd.checked_at
@@ -3974,7 +4289,7 @@ $("#notifClose")?.addEventListener("click", closeNotifications);
 // --- Gestures ---------------------------------------------------------------
 // Single finger on the art backdrop: sideways = browse art (from anywhere,
 // edges included), swipe up = Controls panel, swipe down = notifications,
-// tap = overlay (second tap = panel), double-tap = favourite. There are no
+// tap = overlay toggle, double-tap = favourite, two-finger tap = Controls. There are no
 // single-finger edge panels anymore: a sideways swipe starting near the
 // right edge used to open Settings instead of changing artwork, which read
 // as "taps randomly bring up Settings".
@@ -4042,6 +4357,17 @@ stage.addEventListener("pointermove", (e) => {
     p.ly = e.clientY;
   }
 });
+function evalTwoFingerTap(a: any, b: any): boolean {
+  if (a.chrome || b.chrome) return false;
+  if (panelOpen() || serverMode === "off") return false;
+  if (!$("#notifSheet")?.hidden || !$("#weatherForecast")?.hidden) return false;
+  const moved = (p: any) =>
+    Math.abs(p.lx - p.x) >= SWIPE_MIN || Math.abs(p.ly - p.y) >= SWIPE_MIN;
+  if (moved(a) || moved(b)) return false;
+  openPanel("controls");
+  post("/api/touch", { source: "two-finger-tap", intent: "controls" });
+  return true;
+}
 function evalTwoFingerSwipe(a: any, b: any) {
   if (a.chrome || b.chrome) return;
   if (panelOpen() || serverMode === "off") return;
@@ -4080,7 +4406,8 @@ function endGesture(e: any, cancelled: boolean) {
   if (consumed) return;
   if (two) {
     gestureConsumed = true; // evaluate once, on the first finger to lift
-    if (pair) evalTwoFingerSwipe(pair[0], pair[1]);
+    if (pair && !evalTwoFingerTap(pair[0], pair[1]))
+      evalTwoFingerSwipe(pair[0], pair[1]);
     return;
   }
   if (!wasPrimary) return;
@@ -4128,7 +4455,7 @@ function endGesture(e: any, cancelled: boolean) {
   if (!vert) {
     if (cancelled) return;
     // Tap. A quick second tap on the artwork (first tap showed the overlay)
-    // favourites the piece instead of opening the panel. The overlay itself
+    // favourites the piece instead of toggling the overlay off. The overlay itself
     // appearing after tap #1 must not block tap #2 if it lands on the same
     // spot, so only its interactive children count as chrome here.
     const onArtwork = !e.target.closest?.(
@@ -4149,9 +4476,9 @@ function endGesture(e: any, cancelled: boolean) {
         } catch {}
         void toggleArtFavourite();
         // Consume the overlay-shown state tap #1 created: the next single
-        // tap should show the overlay afresh, not count as tap #2 into
-        // the panel. (The ♥ button path keeps the overlay up, as intended
-        // there; the favourite toast + chip carry the feedback here.)
+        // tap should show the overlay afresh. (The ♥ button path keeps the
+        // overlay up, as intended there; the favourite toast + chip carry
+        // the feedback here.)
         hideOverlay();
         return;
       }

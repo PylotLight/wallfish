@@ -191,8 +191,16 @@ normal settings UI in that same browser tab.
     the service restarts into it (old release kept for rollback).
   - **source checkout:** copies `portal/` files over the running tree and asks
     for a restart (your `portal.json` registry is preserved).
-  - **Kubernetes:** refuses and tells you to update on the server — the pod's
-    ConfigMap is read-only (`git pull && ./deploy/apply.sh`).
+  - **Kubernetes:** after a one-time deployment of the self-update-capable
+    manifest (`git pull && ./deploy/apply.sh`), verified source releases are
+    staged on the state PVC and the portal container restarts into the new
+    release. The device registry remains in the deployment ConfigMap. The
+    selected release persists across pod restarts and subsequent ConfigMap
+    deployments; the ConfigMap only seeds a new state volume. Previous
+    release directories remain on the PVC for manual recovery; there is no
+    automatic rollback if the new release fails to start. If a remote
+    password is configured, sign in to the remote console before applying an
+    update. Without a password, update controls are LAN-trusted.
 - **Legacy flat binary installs** (before the `releases/` layout) need one
   `sudo ./install.sh` from the new tarball; self-update works after that.
 - **Cluster test stack:** `./deploy/apply.sh` from the repo root, or
