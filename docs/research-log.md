@@ -665,3 +665,41 @@ and two-contact `wl_touch`. Staged plan keeps Electron as the working
 fallback; the Buildroot glibc image is the OS endgame (step 5, only after
 the app is proven on Debian). `blood ui` joins the native-panel-migration
 milestone structure as the native candidate.
+
+### Blood OS Buildroot PoC on microSD — PanVK, Cage, Wi-Fi 6 (2026-12-24)
+
+Completed the Buildroot `2026.11` Blood OS PoC (`bloodos_radxa_zero3w_defconfig`,
+Linux `6.18.70`, Mesa `26.2.8`, U-Boot `2026.01`, glibc) and booted it live from
+the 16 GB microSD (`SU16G`, `mmcblk1`) with eMMC (`mmcblk0`) untouched:
+
+- **Boot & recovery:** Stock eMMC U-Boot (`radxa-zero3/u-boot.itb`) already ships
+  `boot_targets=mmc1 mmc0` (microSD first). Flashing a valid GPT `sdcard.img`
+  (`PARTUUID=67444444-4444-4444-4444-444444444444`, explicit
+  `fdt /boot/rockchip/rk3566-radxa-zero-3w.dtb`, ext4 `^orphan_file,^metadata_csum_seed`,
+  final `716M` image `sha256: 19e811d36e902eb369ce5a41a33c20496c69b485089a34675a4c235ba8a80cc9`)
+  boots microSD automatically; popping the SD card out immediately recovers stock
+  Debian `5.10.160-26-rk356x` on `/dev/mmcblk0p3` (verified).
+- **Challenge 01 verdict (Mali-G52 PanVK):** `panfrost` (`fde60000.gpu`) and
+  `rockchip-drm` (`fe040000.vop`, `fe0a0000.hdmi`) bind cleanly under `eudev`.
+  Mesa `26.2.8` PanVK gates Bifrost v7 behind
+  `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1` and exposes **`Mali-G52 r1 MC1`** at
+  **Vulkan `1.0.354`** (`conformanceVersion = 0.0.0.0`), **143 device extensions**,
+  and **`VK_KHR_wayland_surface` rev 6** (after rebuilding `vulkan-loader` with
+  Wayland WSI). Next gate: verify `wgpu-native` / `blood ui` accepts Vulkan
+  `1.0.354` on PanVK v7 and renders frames inside Cage.
+- **Wayland/Cage stack:** `eudev` + `seatd` (`-g video`) + `wayland` + `wlroots`
+  + `cage` + `kmscube` + `wayland-info` verified live (`EGL 1.5` Panfrost,
+  `OpenGL ES 3.1 Mesa 26.2.8`, `wl_compositor v6`, `wl_seat v9`,
+  `zwp_linux_dmabuf_v1 v4`). Note: `WLR_RENDERER=vulkan` failed to match the DRM
+  and Vulkan device on v7; Cage's default Panfrost GLES2 renderer works cleanly.
+- **Wi-Fi 6 & SSH (mainline 6.18 hardware bug found):** Mainline
+  `rk3566-radxa-zero-3w.dts` leaves the RF antenna switch (`GPIO3_D2` = gpio122,
+  `GPIO3_D3` = gpio123) floating, dropping RSSI by ~30 dB to `-94`/`-99 dBm` and
+  causing `DISASSOC_LOW_ACK` (`reason=34`). Driving `GPIO3_D2=1, GPIO3_D3=0`
+  (onboard PCB antenna) + `aic8800_fdrv ps_on=0 dpsm=0 ant_div=0` +
+  `regulatory.db` + flattening `aic8800-sdio.mk`'s double-nested firmware dir +
+  `net.ifnames=0` restored **`-64 dBm`** Wi-Fi 6 on `Myrtle` (`192.168.1.77`,
+  SSH verified from both Mac and NAS after cold reboot).
+- **Diagnostics & footprint:** Added `g_cdc` USB-C OTG gadget (`usb0`
+  `10.77.0.2/24` + `/dev/cu.usbmodem*` root serial console) and persistent
+  `/boot/boot-diag.log`. Total RAM used after boot: **96 MB** / `3,733 MB`.
