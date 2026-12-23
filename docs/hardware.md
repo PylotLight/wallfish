@@ -92,7 +92,9 @@ vendor BSP). Full dated record: [research-log.md](research-log.md)
   46.7→76.3 °C, **zero throttling**. Fanless-kiosk viable.
 - **Storage:** eMMC 171 MB/s read / 119 write (root fs 3.6 G used of
   29 G). SD slot: old 16 GB Windows FAT32 card (23.6/5.1 MB/s) = rescue
-  duty only; the slot itself does UHS-I SDR104 (DT flag present) — **no
+  duty only — its ios shows sd-high-speed 3.3 V/50 MHz (~25 MB/s
+  ceiling; today's eMMC→SD clone runs ~6.6 MB/s write); the slot itself
+  does UHS-I SDR104 (DT flag present) — **no
   32 GB card cap** (the "32 G" on this board is the onboard eMMC of the
   purchased SKU). **SD bench deferred (2026-12-23):** the Armbian
   minimal image (~0.4 GB xz) + portal data fit the 32 GB eMMC with ~25 GB
