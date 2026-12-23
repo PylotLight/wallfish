@@ -151,7 +151,7 @@ real device integrations or panel hardware rendering.
 
 - [Architecture](docs/architecture.md) · [Design](docs/design.md) · [Features](docs/features.md) · [Roadmap](docs/roadmap.md)
 - [Hardware & products](docs/hardware.md) · [Surface Book test rig](docs/surface-book-test-rig.md) · [Deployment shapes](docs/deployment.md)
-- [Decisions (ADRs)](docs/decisions/) · [Research log](docs/research-log.md) · [Native panel migration](docs/native-panel-migration.md) · [Install](INSTALL.md)
+- [Decisions (ADRs)](docs/decisions/) · [Research log](docs/research-log.md) · [Native panel migration](docs/native-panel-migration.md) · [Pure Blood appliance](docs/blood-appliance.md) · [Install](INSTALL.md)
 
 ## 📌 Status
 
