@@ -94,8 +94,11 @@ vendor BSP). Full dated record: [research-log.md](research-log.md)
   29 G). SD slot: old 16 GB Windows FAT32 card (23.6/5.1 MB/s) = rescue
   duty only; the slot itself does UHS-I SDR104 (DT flag present) — **no
   32 GB card cap** (the "32 G" on this board is the onboard eMMC of the
-  purchased SKU). Buying a SanDisk Extreme 64 GB A2/V30 (~AU$33–52) for
-  the Armbian bench.
+  purchased SKU). **SD bench deferred (2026-12-23):** the Armbian
+  minimal image (~0.4 GB xz) + portal data fit the 32 GB eMMC with ~25 GB
+  to spare, so flash the eMMC directly instead — it is the faster, more
+  reliable disk anyway. A SanDisk Extreme 64 GB A2/V30 (~AU$33–52) stays
+  the pick if an SD is ever wanted; the old 16 GB card remains rescue.
 - **GPU/VPU:** vendor libmali = GLES-only, **no Vulkan** (Mesa 20.3) —
   the blocker for a native-GPU UI rewrite (blood `ui` needs
   wgpu/vulkan → panfrost+panvk, Mesa 23+, kernel 6.x). VPU dec/enc

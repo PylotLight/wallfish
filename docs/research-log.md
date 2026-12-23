@@ -625,6 +625,11 @@ Radxa Debian 11 image, kernel 5.10.160-26-rk356x vendor BSP (Jan 2024).
   at some retailers — Samsung PRO Plus 64 GB A2/V30 as the equivalent
   fallback; MAX ENDURANCE only if 24/7-from-SD). Slot caps ~90 MB/s
   anyway; A2 random I/O + endurance matter more than seq speed.
+  **Update (same day):** purchase deferred — "tiny image and data
+  shouldn't even need SD". Armbian flashes straight to the 32 GB eMMC
+  (the faster, more reliable disk; the card-corruption worry is what
+  motivated the eMMC SKU choice in the first place). The old 16 GB card
+  stays as rescue.
 - Board access: `ssh radxa@<radxa-ip>` (ed25519 key installed); adb
   chain = uid 2000 + CAP 0xc0 only (mount/dmesg/ping EPERM — use SSH);
   `su - radxa` + `sudo -S`; adbd refuses root ("production build").
