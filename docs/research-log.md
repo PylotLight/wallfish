@@ -385,3 +385,41 @@ board-swap as optional later hacks. If both power paths fail (or
 touch is not HID): return in window, fall back to Dell P2424HT
 (AU$534.60, documented DDC/CI + Linux touch, 23.8″) and prove the
 I2C5 overlay against its real DDC implementation.
+
+**2026-12-22: JEESTON seller follow-up claims both power paths work.**
+Asked separately (signal-loss behaviour + AC restore): "If the HDMI
+cable is unplugged or the HDMI signal is lost, the screen will go
+black. When the HDMI signal is restored, the screen will automatically
+wake up without needing to press the power button" and "If the AC
+power is disconnected and then reconnected, the screen will
+automatically turn on." Order confirmed not yet shipped at that point
+(cancellation still offered). Recorded as claimed-but-unverified:
+"goes black" states no watts/time-to-black, the same chat previously
+retracted a CEC claim, and touch chip/HID-on-Linux, panel part no.,
+VESA/weight, IR and included cables went unanswered. No cancellation
+on this basis; arrival bench (dark-room + power meter, wake timing,
+AC auto-on ×5, `evtest` ABS_MT_*) remains the decision point.
+
+**2026-12-22: 27″ 1080p touchscreen search (AU).** iiyama ProLite
+T2752MSC-B1/T2755MSC-B1 is the spec-perfect 27″ FHD IPS touch
+(bonded PCAP 10-pt USB HID, manufacturer-stated Windows/Linux Plug &
+Play, VESA 100×100, ~21 W typ / 1.5 W standby, DDC/CI listed on
+T2755MSC-B1 sheets; €363–430 / £283–375 EU-UK street) but no AU
+distributor/stock found — marketplace imports only, fails AU-only
+rule. AU-stocked alternatives: ViewSonic TD2760 (27″ FHD **VA**,
+250 nit, 10-pt PCAP, selected-Linux support stated, RS-232 serial,
+AU$999–1,190) and Elo 2703LM Gen 2 (FHD PCAP, sleep 1.0 W documented,
+~AU$1,709 listings — medical money). Acer UT272 (FHD) was import-only
+in AU; its AU-stocked UT272U sibling is QHD (2560×1440, AU$707–749,
+sleep 0.6 W) — downscaled on the Radxa's 1080p60 cap, Linux touch not
+manufacturer-stated. Dell/Lenovo/HP/Philips/ASUS FHD touch stops at
+23.8″ in AU listings. Distilled into hardware.md; shortlist unchanged.
+
+**2026-12-23: Radxa Zero 3W board arrived** (display still in transit).
+Bench sequence before the panel lands: Armbian minimal from microSD
+→ identify board/Wi-Fi variant (`/proc/device-tree/model`, `lsmod`
+brcmfmac vs AIC8800, WoWLAN) → borrowed-known-good-DDC-monitor tests
+(`ddcutil detect` expected stock fail, Cage `output_power` check,
+`wlr-randr` off/on, `cec-ctl`) → Cage/Electron smoke test. Power via
+USB-C 1 OTG port only, 5V ≥2A (Radxa docs); eMMC flashing deferred
+until the SD bench boots.
