@@ -7,10 +7,30 @@ prices are AUD as quoted there (Dec 2026 snapshots) — re-check before buying.
 ## Compute: Radxa Zero 3W (chosen direction)
 
 - **SKU:** `RS107-D4E32H0W15` — 4 GB RAM, 32 GB onboard eMMC, **no GPIO header**
-  (or `RS107-D4E0H0W15` without eMMC). Buy from the official Radxa/Allnet
-  AliExpress storefront (~AU$65–95 shipped). Avoid Amazon AU 1 GB variants.
+  (or `RS107-D4E0H0W15` without eMMC). Avoid Amazon AU 1 GB variants.
   The eMMC variant is worth the ~AU$15: no microSD corruption under 24/7
   browser cache churn.
+- **Channels (checked 2026-12-14; links to verify in person):**
+  - **ALLNET China — the storefront Radxa's launch notes name** (hackster /
+    Tom's Hardware coverage): `shop.allnetchina.cn` → collection `zero-1`
+    ("3W Price From $32.90"), product `copy-of-radxa-zero-3w`. Launch
+    ladder: 1GB no-eMMC US$15 → 8GB/64GB US$65; 4GB/32GB eMMC sits
+    mid-ladder (~US$40–50 ≈ AU$60–78 + ship — the AU$65–95 band). The host
+    429'd fetchers at check time, so click "4GB / 32GB eMMC" + the no-pin
+    header option yourself to confirm the landed price.
+  - **AliExpress variant-matrix listing `1005007614734251`** — the only
+    listing seen with an explicit **"3W no GPIO"** bundle + "4GB 32GB" RAM
+    option (base US$37.64); click both to match `RS107-D4E32H0W15`.
+  - **AliExpress `1005011763879522`** — same board ~US$49.66.
+  - SKU source of truth: `radxa.com/products/zeros/zero3w/`.
+  - Avoid-reference: Amazon AU 1GB-with-GPIO `B0CZD4HS2H` = AU$121.43.
+  - Third-party "Smart Board Store" (AliExpress `1005012640253374`, the
+    user-supplied link) quotes **AU$197.39 + AU$18.16 ship ≈ AU$215.55** for
+    4GB/32GB — a ~2.5× markup bought for in-stock immediacy (23 units,
+    90-day returns, 5.0★/7, delivery Dec 21–Jan 5); its selector offers a
+    **"4GB 32GB NOPINSolder"** variant. **Bought 2026-12-14: that exact
+    variant, AU$177.40 total, est. delivery Jan 5 2027** (order
+    `8216648747072799`) — the in-stock bet, no-pin SKU shape.
 - **Cables:** flat micro-HDMI→HDMI (bends behind panel), USB-C OTG
   splitter (OTG port = power; USB 3.0 host port = touchscreen).
 - **Alternatives if it disappoints:** refurb mini-PC (HP EliteDesk 800 G4
@@ -28,7 +48,7 @@ prices are AUD as quoted there (Dec 2026 snapshots) — re-check before buying.
   `zwlr_output_power_manager_v1` (open PR), so check
   `wayland-info | grep -E 'output_power|output_manager'` and test
   `wlr-randr --output <conn> --off/--on` (Cage implements output
-  *management*); `ls /dev/cec*` + `cec-ctl --list-devices` (Zero 3W
+  _management_); `ls /dev/cec*` + `cec-ctl --list-devices` (Zero 3W
   schematic/DT do wire `HDMI_TX_CEC_PORT` — runtime unproven).
 - **3E vs 3W:** the suffix is Ethernet vs Wireless. ZERO 3E is the wired
   board (Gigabit Ethernet + PoE header, microSD boot, no onboard Wi-Fi
@@ -50,7 +70,56 @@ prices are AUD as quoted there (Dec 2026 snapshots) — re-check before buying.
   display-DPMS-off instead of suspend (~1–2 W idle), RTC alarm wake,
   Ethernet (USB-NIC WoL is unreliable), smart-plug power cycle.
 
-## Display: 32″ touch IPS (lock-down shortlist, updated 2026-12-13)
+### Bench results (2026-12-23 — first board on the bench)
+
+Board verified live (USB-C OTG + adb, then SSH key auth): **the 4 GB /
+32 GB eMMC no-GPIO SKU as purchased** — DT model "Radxa ZERO 3",
+silkscreen v1.12, running the Radxa Debian 11 image (kernel 5.10.160
+vendor BSP). Full dated record: [research-log.md](research-log.md)
+2026-12-23 entry.
+
+- **Wi-Fi = AIC8800D80 confirmed** (the "much less certain" branch of
+  the module-revision note above): `aic8800_fdrv` v6.4.3.0 (DKMS) +
+  `aic8800_bsp` on SDIO mmc2. Wi-Fi 6 HE 1x1 40 MHz — PHY up to
+  206.5 Mbit/s, measured ~80 Mbit/s on Myrtle 5 GHz ch48 (-63 dBm),
+  ping gw 3.4 ms. WoWLAN present but disabled; suspend→wake still
+  untested — the bullet above stands.
+- **Bluetooth: hci0 present but DOWN** — UART HCI init times out, zeroed
+  BD addr, `bt_default` rfkill soft-blocked; AIC BT firmware init is
+  missing on this image. Open item — re-test on the Armbian 6.1 image
+  (it ships the WiFi/BT module).
+- **CPU/thermals:** 4×A55 @ 1.8 GHz sustained; 25 s full sha256 load:
+  46.7→76.3 °C, **zero throttling**. Fanless-kiosk viable.
+- **Storage:** eMMC 171 MB/s read / 119 write (root fs 3.6 G used of
+  29 G). SD slot: old 16 GB Windows FAT32 card (23.6/5.1 MB/s) = rescue
+  duty only; the slot itself does UHS-I SDR104 (DT flag present) — **no
+  32 GB card cap** (the "32 G" on this board is the onboard eMMC of the
+  purchased SKU). Buying a SanDisk Extreme 64 GB A2/V30 (~AU$33–52) for
+  the Armbian bench.
+- **GPU/VPU:** vendor libmali = GLES-only, **no Vulkan** (Mesa 20.3) —
+  the blocker for a native-GPU UI rewrite (blood `ui` needs
+  wgpu/vulkan → panfrost+panvk, Mesa 23+, kernel 6.x). VPU dec/enc
+  nodes present; VPU is vendor-only on RK3566 — another argument for the
+  6.1 vendor kernel.
+- **Display/CEC/I2C:** `/dev/cec0` + dw_hdmi_cec loaded — board-side CEC
+  is runtime-present (the schematic claim is now confirmed); HDMI
+  connector disconnected pending a monitor. I2C buses 0/3/6 live (0x30
+  free on bus-6); **no i2c-5 yet** — the DDC-reroute overlay is pending,
+  consistent with the display-control notes below.
+- **No-GPIO SKU caveat:** gpiochip0–5 exist in DT but the header is
+  unsoldered on this unit — panel buttons/rotary need a header soldered
+  (pads present) or a test-point harness.
+- **OS decision:** stay on Debian 11 to finish the bench; then flash
+  **Armbian Trixie vendor 6.1.115 minimal** to the new SD card (bench
+  from SD per the original plan, eMMC untouched as fallback); product
+  path = build our own Buildroot/Yocto image (vendor 6.1 + aic8800 +
+  mesa-panvk + cage + blood services). Rationale and full comparison in
+  the research-log entry.
+- **Access:** `ssh radxa@192.168.1.77` (key installed); the adb chain
+  lacks CAP_SYS_ADMIN/SYSLOG/NET_RAW (mount/dmesg/ping need SSH).
+  Default creds radxa/radxa — change them.
+
+## Display: 32″ touch IPS (lock-down shortlist, updated 2026-12-15)
 
 Criteria, in order: true IPS (glancing-angle colour stability across a room),
 PCAP touch that is **USB HID** (Linux `hid-multitouch`, no vendor driver),
@@ -73,6 +142,50 @@ Full research + Amazon-chat fact-check:
 
 **27″ 1080p search (2026-12-22): no AU-buyable option beats the shortlist above.** Best on paper is the iiyama ProLite T2752MSC-B1/T2755MSC-B1 (27″ IPS FHD, bonded PCAP 10-pt USB HID, iiyama states Plug & Play Windows/Linux, VESA 100×100, ~21 W typ / 1.5 W standby listed, DDC/CI on T2755MSC-B1 spec sheets; €363–430 EU / £283–375 UK street) — but no AU distributor/stock found, only marketplace imports, so it fails the AU-only rule and landed cost likely ≥ the JEESTON. AU-stocked brand-name 27″ FHD touch found: ViewSonic TD2760 (**VA not IPS**, 250 nit, 10-pt PCAP, selected-Linux support stated, RS-232 serial port, ~AU$999–1,190) — certainty + wired control at a price/panel-type compromise; Elo 2703LM Gen 2 (FHD PCAP, sleep 1.0 W / off 0.24 W documented, VESA 100, ~AU$1,709 in AU listings) is medical-grade money. Acer UT272 is the FHD sibling but AU availability was import-only; its AU-stocked UT272U sibling is QHD (AU$707–749) — downscaled from the Radxa's 1080p60 cap, Linux touch not manufacturer-stated. Dell/Lenovo/HP/Philips/ASUS FHD touch lines stop at 23.8″ in AU listings (P2424HT, T24d-4t, 242B9T…).
 
+**eBay AU scan (2026-12-14, user's "nothing better" claim — checked):** no
+IPS+PCAP+AU-stock unit under ~AU$800. The Elo 3243L's AU listings are
+AU$5,850 (Ozcostcom) or US-shipped (US$500 BO + ~US$637 freight); 32″ IR
+touch overlay frames exist (the Option B retrofit path); the remainder is
+unbranded or 4K-no-touch noise. Claim holds.
+
+## Locked pair (2026-12-14): JEESTON order-now + verified board links
+
+Decision: **lock + order JEESTON now** — order-now posture: 4.9★/46 and
+change-of-mind returns are the trust; the six questions below run in
+parallel and a disappointing answer still leaves the return path. Display
+lock-in targeted within days of 2026-12-14. **Board: bought 2026-12-14 via
+the Smart Board Store reseller link** (the in-stock fallback), 4GB/32GB
+**NOPINSolder** variant, AU$177.40 total — see the compute bullet.
+
+- **Compute:** Radxa Zero 3W, 4 GB / 32 GB eMMC — **bought 2026-12-14 via
+  the Smart Board Store reseller link** (`1005012640253374`), order
+  `8216648747072799` (Afterpay, Heathmont 3135): **4GB 32GB NOPINSolder**
+  variant — the documented no-pin SKU shape — **AU$177.40 total** (AU$192.69
+  - AU$18.16 ship − AU$24.40 coupons + AU$20.95 GST − AU$30 payment
+    discount), estimated delivery **Jan 5 2027**, 90-day returns. Board-only
+    order: flat micro-HDMI + USB-C OTG splitter still to buy. (4 GB is enough
+    — the Electron shell measured ~501 MB summed RSS; the official
+    ALLNET/AliExpress no-GPIO links above stay the cheaper reference for
+    future boards.)
+- **Display:** JEESTON 32″ FHD IPS PCAP touch, _Touch Monitor_ variant,
+  **AU$788** (Amazon AU, Jestone store) — **locked 2026-12-14**.
+  (Its "Android 14" AU$919 sibling stays rejected: all-in-one rationale.)
+- **Fallback order** if the seller dodges: ADM LISS-WM-32-PC (AU$772.63,
+  8-wk made-to-order, AU company) → Pisichen 27″ QHD (`B0G5PP1PMV`, ~AU$370,
+  sharper but smaller wall presence) → AliExpress open-frame route A.
+- **Bundle budget:** board **AU$177.40** + panel **AU$788** = **AU$965.40**
+  landed, plus flat micro-HDMI + USB-C OTG splitter + VESA wall plate
+  (~AU$70–100 more).
+
+**Seller message to send (JEESTON / Jestone store, Amazon chat):**
+
+1. LCD panel part number + substrate (IPS confirmed?) and viewing angles.
+2. Touch controller IC + is it USB HID (`hid-multitouch`) on Linux, no driver?
+3. DDC/CI over HDMI for brightness + standby? Any CEC? IR remote codes?
+4. Auto-on when power is restored after a smart-plug/relay cut? Standby watts?
+5. Glossy or matte/anti-reflective front? HDMI/DC port orientation (side/bottom)?
+6. VESA pattern (100×100?) and which warehouse AU orders ship from.
+
 **Deliberately not shortlisted:** Android all-in-one 32″ panels (Generic
 `B0G2LNQ134` RK3576/Android 14, ~AU$889–929; JEESTON Android, ~AU$919).
 They duplicate the Radxa/Cage computer with a signage OS we then fight:
@@ -89,7 +202,7 @@ overkill and touch is marketed for Win/macOS); Elo 3243L-class commercial
 (AU$1,800–2,100+).
 
 Power-off reality check (corrected 15 Dec 2026, Astra re-check):
-HDMI-CEC is a *TV* feature — most PCAP signage monitors don't implement
+HDMI-CEC is a _TV_ feature — most PCAP signage monitors don't implement
 it (the JEESTON Amazon-chat CEC claim was retracted; no sink-side evidence
 exists — assign it zero value until demonstrated). Two Radxa-side blockers
 the shortlist missed: **(a)** the RK3566 DesignWare HDMI driver rejects
@@ -102,7 +215,7 @@ investigate: reroute HDMI DDC to RK3566 I2C5 via a DT overlay,
 same pins; credible but untested on Zero 3W, prove with a borrowed
 known-good monitor first); **(b)** stock Cage lacks
 `zwlr_output_power_manager_v1` (upstream PR still open), so `wlopm` likely
-fails — `wlr-randr --output <conn> --off` (output *management*, which Cage
+fails — `wlr-randr --output <conn> --off` (output _management_, which Cage
 does implement) is the testable blanking path, and what the monitor then
 does on signal loss (true standby vs "No signal" OSD loop vs backlight
 stays on) is per-model and unverified for the JEESTON. The Zero 3W
@@ -155,21 +268,21 @@ Radxa/portal stack cannot drive it — interesting only as a standalone
 Frameo photo frame or hallway satellite, not as the automation/apps panel.
 
 Frame TVs (Samsung Frame 43″+, Hisense CanvasTV, TCL NXTFRAME) remain the
-best *art* hardware (matte 4K, flush mount, sensors) but have **no touch** —
+best _art_ hardware (matte 4K, flush mount, sensors) but have **no touch** —
 only worth it as route C with an IR frame inside a custom enclosure, driven
 via HDMI from the SBC. Sizes above 43″ touch get impractical to reach.
 
 ## Power & running cost (why presence-off matters most)
 
-| Setup | Draw showing | Annual @AU$0.30/kWh, 24/7 | Notes |
-|---|---|---|---|
-| 43″ LCD + mini-PC | ~77–112 W | AU$200–290 | Signage-guide class figures for 43″ |
-| 32″ LCD + mini-PC | ~52–72 W | AU$135–190 | |
-| Radxa + 32″ (est.) | ~33 W (28+5) | ~AU$85 | Panel estimate — measure on the bench |
-| Same, presence-off (~4h awake/day) | sleep ≲1–4 W | **~AU$15–35** | The single biggest lever |
-| E-ink satellite (InkPoster/Seeed) | 0 W holding image | < AU$1 | Art/status only; see below |
+| Setup                              | Draw showing      | Annual @AU$0.30/kWh, 24/7 | Notes                                 |
+| ---------------------------------- | ----------------- | ------------------------- | ------------------------------------- |
+| 43″ LCD + mini-PC                  | ~77–112 W         | AU$200–290                | Signage-guide class figures for 43″   |
+| 32″ LCD + mini-PC                  | ~52–72 W          | AU$135–190                |                                       |
+| Radxa + 32″ (est.)                 | ~33 W (28+5)      | ~AU$85                    | Panel estimate — measure on the bench |
+| Same, presence-off (~4h awake/day) | sleep ≲1–4 W      | **~AU$15–35**             | The single biggest lever              |
+| E-ink satellite (InkPoster/Seeed)  | 0 W holding image | < AU$1                    | Art/status only; see below            |
 
-Rules of thumb: power scales with panel *area* and brightness; standby
+Rules of thumb: power scales with panel _area_ and brightness; standby
 <0.5 W on decent panels; over-specifying nits roughly doubles cost forever.
 
 ## Interim test rig: Surface Book 1
@@ -221,5 +334,5 @@ touch regressions on 7.0.x, no S0ix) and rollback:
 5. Resolution/refresh at 1080p60 over micro-HDMI from RK3566?
 6. Returns/warranty path from AU, and a spare-panel plan if the model vanishes?
 7. Touch controller IC + USB HID multitouch descriptor (Linux without vendor driver)?
-8. Power path in writing: DDC/CI? CEC? IR codes? Auto-on after PSU restore? (CEC assumed *absent* unless proven)
+8. Power path in writing: DDC/CI? CEC? IR codes? Auto-on after PSU restore? (CEC assumed _absent_ unless proven)
 9. Matte/anti-reflective front option? (glossy PCAP at 32″ reflects windows across the room — the art-quality tax)

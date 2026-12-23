@@ -10,6 +10,7 @@ prior research in this chat. AUD prices as quoted in the source notes; verify be
 ## SBC candidate
 
 ### Radxa Zero 3W, 4 GB (preferred in source notes)
+
 - Buy direct from official Radxa/Allnet China storefront on AliExpress — most reliable source
   for the specific headerless SKU.
 - SKUs:
@@ -26,6 +27,7 @@ prior research in this chat. AUD prices as quoted in the source notes; verify be
     port for the touchscreen's USB cable.
 
 ### Software on SBC (from source notes)
+
 - Armbian/Debian-class OS + X11 desktop (minimal XFCE/LightDM or Openbox).
 - **TouchKio** (https://github.com/leukipp/touchkio): Electron kiosk app packaged as .deb
   for Debian ARM64/x64. Fullscreen HA dashboard, remembers login, touch wake-up, remote
@@ -43,6 +45,7 @@ Commercial open-frame touch monitors locally in AU (Elo 3243L, ViewSonic TD3207)
 AU$1,800–2,100+ and ~58 mm thick — bulky/expensive. Two custom routes instead:
 
 ### Option A: AliExpress 32" ultra-thin open-frame PCAP touch monitor (~AU$450–600 shipped)
+
 - Search: "32 inch open frame capacitive touch monitor IPS HDMI VESA thin"
   (sellers e.g. TouchWo, GreenTouch, Prechen; GreenTouch also on Amazon AU, pricier).
 - Edge-to-edge ~3 mm tempered glass, ~35–42 mm total chassis, rear VESA 100×100/200×100,
@@ -54,12 +57,14 @@ AU$1,800–2,100+ and ~58 mm thick — bulky/expensive. Two custom routes instea
      cut backlight at night.
 
 ### Option B: Local ultra-thin 32" IPS monitor + 32" USB IR touch frame (~AU$400–480 total)
+
 - Ultra-thin consumer 32" 1080p IPS VESA monitor in Melbourne (~AU$220–280) + 32" 10-point
   USB IR touch bezel (~AU$140–170 on AliExpress), mounted over the front with VHB tape.
 - Consumer monitors often <15–20 mm at the edges, working DDC/CI brightness/standby, and
   local AU warranty. IR frame adds depth/parallax — the known tradeoff vs PCAP.
 
 ## Context from earlier research (this chat)
+
 - 43" commercial PCAP (Elo 4304L class) is ~US$2,210–2,271, FHD only (~51 ppi), 50 W typical.
 - Frame TVs (Samsung Frame 43"+, Hisense CanvasTV, TCL NXTFRAME) are the best matte 4K art
   hardware but have **no touch**; touch means an IR overlay retrofit.
@@ -74,12 +79,14 @@ AU$1,800–2,100+ and ~58 mm thick — bulky/expensive. Two custom routes instea
   a Fully Kiosk screensaver URL, TouchKio MQTT for the Linux kiosk client.
 
 ## Software-only test (this cluster, kiosk-test namespace)
+
 Goal: validate feel/logic before buying SBC/panel. A container cannot validate DPMS/DDC,
 Electron-on-Radxa performance, or physical touch — those need the real hardware. What it
 can validate: idle→art→tap→dashboard loop, presence automations, MQTT command surface,
 dashboard layout at simulated sizes, and relative power budgeting.
 
 Deployed 2026-12-12 (see ../kiosk-test/):
+
 - `homeassistant` — real HA container, seeded test config (helpers, MQTT switch/sensors,
   kiosk dashboard, presence/idle automations; tries to fetch WallPanel JS at boot).
 - `mosquitto` — MQTT broker (1883 + websockets 9001) standing in for the TouchKio broker.
@@ -93,6 +100,7 @@ Deployed 2026-12-12 (see ../kiosk-test/):
   dedicated, revocable API key / shared album.
 
 ### Deployment status (2026-12-12, verified)
+
 - Namespace `kiosk-test` on the luxai/k3s cluster; all 3 pods Running, 0 restarts.
 - LAN entry points (LoadBalancer on node IP): simulator `http://192.168.1.10:8099`,
   Home Assistant `http://192.168.1.10:8123`, MQTT `mqtt://192.168.1.10:1883` (anonymous).
@@ -120,6 +128,7 @@ public-repo cleanup removed them — git history retains them; the `ha-config` P
 is intentionally retained dormant, unmounted).
 
 ### Idle bug found & fixed
+
 Old simulator: mode transitions lived in the browser tab's JS timer and required
 `presence == true` to go dashboard→art, so with presence off (or the tab backgrounded/
 throttled) the dashboard stuck forever. Server state confirmed live: mode=dashboard,
@@ -129,6 +138,7 @@ presence=false. Fix in portal v2: **the server owns the state machine** —
 touch→dashboard, +7s at idle=5 → art; MQTT AWAY → rule fired → off after idle.
 
 ### Custom portal (current test stack, same URL http://192.168.1.10:8099)
+
 - `sim/server.py` (Python stdlib only): server-side state machine (1s ticker), persistent
   MQTT client (publish + subscribe, reconnect), device registry + sensors + scenes +
   simple topic rules from `sim/portal.json`, generated/local art, optional Immich art
@@ -137,14 +147,16 @@ touch→dashboard, +7s at idle=5 → art; MQTT AWAY → rule fired → off after
 - Devices publish/subscribe plain MQTT topics (e.g. `kiosk/sim/living_light/state|set`),
   so real hardware later = ESPHome in MQTT mode (note ESPHome docs: if you drop the native
   API you must remove `api:` or set `reboot_timeout: 0s`), Tasmota, Shelly, Zigbee2MQTT.
-  Optional complex logic later: Node-RED as a *logic* tool on the same broker (not as the UI).
+  Optional complex logic later: Node-RED as a _logic_ tool on the same broker (not as the UI).
 - Frontend tiles are generated from the registry — adding a device = adding a JSON entry.
 
 ### OS options for the Radxa Zero 3W (researched 2026-12-12)
+
 Radxa support matrix: Zero 3W has Radxa OS Debian 12 (RK kernel 6.1; official Bookworm
 KDE image fully tested, older Bullseye/XFCE 5.10 image), Armbian (Standard tier for the
 AIC8800D80 variant; mainline-ish 6.6 kernel, Bookworm/Ubuntu userlands), DietPi,
 Android 11, community Yocto 5.0/6.0, OpenWRT.
+
 - **Recommended first build: Armbian (Bookworm, minimal) + Cage + Chromium --kiosk.**
   Mainline kernel = longest update runway and modern Chromium/GPU (Mali-G52/Panfrost);
   Cage is a single-app Wayland compositor (~1MB, no desktop) — leanest custom stack:
@@ -172,6 +184,7 @@ User preference: **Electron over plain Chromium**, minimal OS + Electron webview
 rest built custom (modern glass UI, art + weather/news overlay, extra controls/menus).
 
 Built and tested 2026-12-12:
+
 - **Glass portal UI v3** (`kiosk-test/sim/`): art mode with big glass clock/date,
   weather card (Open-Meteo current + H/L), rotating news headlines (RSS, interleaved
   BBC/Guardian from `portal.json`), glass bottom dock; dashboard pages
@@ -237,8 +250,8 @@ good-night/leaving-home scenes, rotating info views on idle, and the
 room-photo overlay trick.
 
 Voice consensus: wake-word on the satellite → faster-whisper (or
-speech-to-phrase for closed commands) → *deterministic intent engine
-first* (fast, reliable) → small Ollama model only for open-ended chat →
+speech-to-phrase for closed commands) → _deterministic intent engine
+first_ (fast, reliable) → small Ollama model only for open-ended chat →
 Piper/Kokoro TTS. Wyoming is the HA-centric TCP protocol; our portal uses
 the equivalent HTTP APIs instead (faster-whisper-server, Ollama
 `/api/chat`, Kokoro-FastAPI `/v1/audio/speech`).
@@ -265,10 +278,11 @@ on-site Amazon chat transcript. Distilled shortlist lives in
 [hardware.md](hardware.md); raw findings:
 
 **Verified from primary listings/manufacturer pages:**
+
 - **ADM-LISS-WM-32-PC** — AU$772.63, made-to-order (8-wk lead): 32″
   1920×1080, 350 cd/m², PCAP 10-pt, toughened glass, wall-mount, HDMI AD
   board. Panel substrate, viewing angles, power draw, VESA and touch
-  controller are *not* in the listing (series datasheet PDF text is
+  controller are _not_ in the listing (series datasheet PDF text is
   font-subsetted; snippet shows 850×… carton dims, 8/11.5 kg). AU support
   (ADM Systems, Dingley VIC) is the differentiator — questions before money.
 - **JEESTON `B0H8SWJRF5`** — AU$788 Amazon AU, "32-inch FHD IPS
@@ -310,7 +324,7 @@ on-site Amazon chat transcript. Distilled shortlist lives in
 **Amazon-chat fact-check (the pasted transcript):** the site assistant
 contradicts itself repeatedly and must not be treated as a source —
 "30 ms vs 5 ms" touch response (both quoted); the Generic Android
-`B0G2LNQ134` is "LCD not IPS" then "confirmed IPS" (listing title *does*
+`B0G2LNQ134` is "LCD not IPS" then "confirmed IPS" (listing title _does_
 say IPS, 300 cd/m², RK3576, WiFi 6 + Ethernet, HDMI-in — call it
 IPS-claimed); "2 ms touch response" marketing; prices drift ($889 vs
 $929 OzBargain). Worst: "control power via HDMI-CEC" for the JEESTON —
@@ -351,7 +365,7 @@ models like SB1 — useful concepts, not the SB1 path. Upstream filing
 candidates if the attempt reproduces them: omarchy opt-in-surface
 install support (#7857 PR / #12136), iptsd #229 (udev hidraw probing
 stalling enumeration/locking the lock screen — also relevant to our
-*final* USB-HID panel touch), and linux-surface #2434/#2150 updates with
+_final_ USB-HID panel touch), and linux-surface #2434/#2150 updates with
 logs. Full attempt plan added to surface-book-test-rig.md.
 
 **Correction (2026-12-13, later): AU-only purchasing.** The Beetronics
@@ -361,6 +375,89 @@ returns only. That same ships-from-within-AU check now gates the Amazon
 AU listings too (JEESTON `B0H8SWJRF5`, GreenTouch `B08NV7WKCZ`): confirm
 the unit ships domestically before paying. ADM (AU company, made-to-order
 in AU) is unaffected. Shortlist tiers updated in hardware.md.
+
+## Update 2026-12-14 — lock-down pass: user-supplied pair verified live
+
+User supplied two links and asked to lock the option set ("can't find
+anything better on ebay/amazon"). Identified + verified against live pages
+and screenshots (ship-to Melbourne / Heathmont 3135):
+
+- **AliExpress `1005012640253374` is the compute, not a display:** "In Stock
+  RADXA ZERO 3W … 4GB RAM 32GB EMMC … with Pin Solder", seller _Smart Board
+  Store (Trader)_, 5.0★/7, 96 sold, 23 available. Selected variant "4GB
+  32GB" (pins soldered) = **AU$197.39 + AU$18.16 ship = AU$215.55**,
+  delivery Dec 21–Jan 5, 90-day free returns. The same listing carries a
+  **"4GB 32GB NOPINSolder"** variant (matches hardware.md's no-GPIO SKU).
+  Channel comparison: official-class AliExpress listings quote the same
+  4GB/32GB board at ~US$49.66 (≈AU$76–80) and the Radxa/Allnet storefront
+  from US$37.64 — the user's link is a ~2.5× reseller markup bought for
+  in-stock immediacy. Keep as fallback; buy official, NOPIN.
+- **Amazon AU `B0H8SWJRF5` = JEESTON 32″ FHD IPS touch, Touch Monitor
+  variant, AU$788:** 4.9★/46; sold+shipped by _Jestone Electornics &
+  Computer_ [sic] (the Shenzhen OEM's own Amazon store); change-of-mind
+  returns; "usually dispatched within 4 to 5 days"; free delivery Dec 31–
+  Jan 7 / fastest Dec 24–29 — the fastest-date spread means ships-from-AU
+  is still unproven. Bullets now confirm **VESA standard mounting holes**,
+  portrait+landscape, slim wall-flush body, PCAP 10-pt, HDMI in. Still
+  silent on: panel part no., touch IC / Linux HID, DDC/CI vs IR vs auto-on,
+  standby watts, glossy vs matte, port orientation. Sister "Android 14"
+  variant (AU$919) stays rejected per the all-in-one rationale.
+- **GreenTouch `B08NV7WKCZ` re-priced on Amazon AU: AU$1,328** (4.3★/95;
+  featured offers VIVO-AU / ULTRARM / GreenTouch, one "beyond seller's
+  shipping coverage" for the fetched locale). Kills GreenTouch on the AU
+  storefront; its reviewed-hardware route stays the AliExpress ~US$381
+  listing. Tier 2→3 on AU availability.
+- **eBay AU scan (user's claim, checked):** no IPS+PCAP+AU-stock unit under
+  ~AU$800. Elo 3243L AU listings: AU$5,850 (Ozcostcom) or US-shipped (US$500
+  BO + ~US$637 freight); 32″ IR touch overlay frames exist (Option B
+  retrofit); remainder unbranded/4K-no-touch. Claim holds. eBay blocks
+  plain HTTP fetchers (403/empty shells) — snippets + search only.
+- **Lock-down proposal (pending user confirm + seller answers):** Radxa Zero
+  3W 4GB/32GB NOPIN from the official storefront (~AU$76–100 landed) +
+  JEESTON 32″ touch AU$788 = ~AU$900–1,050 bundle. Fallback order and the
+  ready-to-send six-question seller message live in hardware.md.
+- **Board sources the user asked to review ("Radxa/Allnet store?"):**
+  ALLNET China (`shop.allnetchina.cn`, the storefront Radxa's launch notes
+  name; collection `zero-1` "3W Price From $32.90"; ladder 1GB US$15 →
+  8GB/64GB US$65) + Radxa product page for the SKU + AliExpress
+  `1005007614734251` (only listing with the explicit "3W no GPIO" bundle +
+  "4GB 32GB" RAM option) + `1005011763879522` (~US$49.66). Allnet 429'd
+  fetchers at check time — variant prices to be confirmed by click-through.
+  Amazon AU 1GB `B0CZD4HS2H` = AU$121.43 stays the avoid-reference.
+  **User sizing call (2026-12-14): 4 GB is enough** — one webview + image/
+  app handling, nothing intensive; matches the measured ~501 MB summed-RSS
+  Electron figure above. 8 GB buys nothing here.
+- **Hold-pass alternatives, researched:** ADM shop page re-read (same spec
+  gaps + lead-time calendar: last 2026 ship Dec 18, resumes Jan 4; human
+  phone 1300 236 467, Dingley VIC, ISO 9001, 1-yr warranty; datasheet PDF
+  font-subsetted). **GreenTouch mfr 2C-series spec page** finally answers
+  several checklist items — touch chips EETI/ILITEK/WEIDA over USB with
+  **Windows/Android/Linux** stated, **VESA 100/75** or bracket, IP65/IK08
+  front, external 12 V DC, 1-yr warranty, glass customizable **AG/AF/AR**,
+  brightness configurable 300–1000 cd/m² — but the spec's **85/85/85/85
+  (CR≥10) viewing angle is TN-class**, weakening the across-the-room art
+  case vs a 178° IPS claim, and open-frame means a DIY enclosure. Alibaba
+  quotes GT-TM-3202C-CTW-HD at **US$326/set, 1-yr warranty**. Pisichen
+  `B0G5PP1PMV` live: **AU$369, 4.1★/46**, merchant _lanhaiyouxuan_, free
+  delivery Thu 17 Dec (domestic-stock signal), glossy (review: "quite
+  glossy, so reflections can be noticeable"), 27″ QHD IPS 100 Hz 10-pt over
+  USB-C/HDMI/DP; a VESA spec row exists but its value + the sibling
+  circular-mount warning still need a click-through.
+- **Lock decision (2026-12-14, ask surface):** user chose **lock + order
+  JEESTON now** — 4.9★/46 + change-of-mind returns are the trust; the
+  six-question message and an optional ADM phone hedge (1300 236 467) run
+  in parallel; board = verified ALLNET/AliExpress no-GPIO links with the
+  in-stock Smart Board Store reseller as fallback. hardware.md's
+  locked-pair section updated to match.
+- **Board bought (2026-12-14):** Smart Board Store reseller link
+  (`1005012640253374`), order `8216648747072799` (Afterpay), **4GB 32GB
+  NOPINSolder** variant — the documented no-pin SKU shape — **AU$177.40
+  total** (192.69 + 18.16 ship − 24.40 coupons + 20.95 GST − 30.00 payment
+  discount), estimated delivery **Jan 5 2027**, 90-day returns. Board-only
+  order: cables (flat micro-HDMI, USB-C OTG splitter) still outstanding.
+  The in-stock fallback became the purchase — immediacy over the ~AU$100
+  saving vs official links. Display lock-in targeted within days (Jestone's
+  six answers + ships-from pending).
 
 **2026-12-21: JEESTON seller answers the DDC/CEC question — no.**
 Amazon-chat reply (to: DDC/CI MCCS or HDMI-CEC standby/wake? VCP 0x10
@@ -423,3 +520,116 @@ brcmfmac vs AIC8800, WoWLAN) → borrowed-known-good-DDC-monitor tests
 `wlr-randr` off/on, `cec-ctl`) → Cage/Electron smoke test. Power via
 USB-C 1 OTG port only, 5V ≥2A (Radxa docs); eMMC flashing deferred
 until the SD bench boots.
+
+## Bench day — Zero 3W hardware, OS landscape, blood scoping (2026-12-23)
+
+First board on the bench (bought 2026-12-14, arrived early; USB-C OTG +
+adb, then SSH key auth). Verified: **4 GB / 32 GB eMMC no-GPIO SKU**
+(`RS107-D4E32H0W15` shape — DT model "Radxa ZERO 3", silkscreen v1.12),
+Radxa Debian 11 image, kernel 5.10.160-26-rk356x vendor BSP (Jan 2024).
+
+### Hardware test results
+
+- **Wi-Fi — AIC8800D80 confirmed** (the "much less certain" branch of
+  the module-revision note): `aic8800_fdrv` v6.4.3.0 (DKMS) +
+  `aic8800_bsp`, on SDIO mmc2 (`fe2c0000.dwmmc`; DT `non-removable` +
+  `mmc-pwrseq` + `keep-power-in-suspend` + `sdio-pwrseq` — the hardware
+  hooks for suspend-wake exist). Wi-Fi 6 HE 1x1 40 MHz: PHY up to
+  206.5 Mbit/s (MCS8); measured ~80 Mbit/s on Myrtle 5 GHz ch48
+  (-63 dBm); ping gw 3.4 ms avg, 0% loss. `iw phy0 wowlan show`:
+  WoWLAN disabled (default). Suspend→magic-packet wake: untested.
+- **Bluetooth:** hci0 (UART) + bluetoothd active, but the controller
+  stays DOWN — `hciconfig hci0 up` times out (110), BD addr zeroed,
+  `bt_default` rfkill soft-blocked. AIC BT firmware init missing on this
+  image. Re-test on the Armbian 6.1 image (ships the WiFi/BT module).
+- **CPU/thermals:** 4×A55, 1.8 GHz max / 408 MHz min (governors
+  ondemand/schedutil/performance); crypto ext asimd/aes/sha2/crc32.
+  25 s full sha256 load (4 workers, ~70 GB hashed): 46.7→76.3 °C soc /
+  65.6 °C gpu, **zero throttling** (cooling states 0), freq held.
+- **Storage:** 32 GB eMMC (SDS6S2, 09/2023, `fe310000.sdhci`):
+  171 MB/s read / 119 MB/s write (dd O_DIRECT); root fs 3.6 G used /
+  24 G free. microSD slot: old SanDisk 16 GB SU16G, whole-disk FAT32
+  (Windows "System Volume Information") — 23.6 MB/s read / 5.1 write;
+  rescue duty only. Slot does UHS-I SDR104 (DT `sd-uhs-sdr104` present;
+  cf. DietPi #8083) — **no 32 GB card cap**; the "32 G" on this board is
+  the onboard eMMC of the purchased SKU, not an SD limit.
+- **GPU/VPU:** Mali-G52 2EE on the vendor stack (rockchip-drm +
+  bifrost_kbase + libmali-bifrost-g52-x11-gbm 1.9 + Mesa 20.3):
+  **GLES-only, no Vulkan** → blocks a native-GPU UI rewrite (blood `ui`
+  needs wgpu/vulkan → panfrost+panvk, Mesa 23+, kernel 6.x). VPU:
+  /dev/video-dec0 + enc0 + rkvdec/rkvenc devfreqs present; VPU is
+  vendor-only on RK3566 (no mainline encoder/HEVC-dec) — argues for the
+  6.1 vendor kernel.
+- **Display/CEC/I2C:** /dev/cec0 + dw_hdmi_cec + dw_hdmi_i2s_audio
+  loaded — board-side CEC runtime-present (schematic claim confirmed);
+  card0-HDMI-A-1 disconnected (no monitor yet). I2C: bus-0 (0x20/0x40
+  = PMIC/codec bound), bus-3 (0x22 bound), bus-6 (0x30 responding,
+  unclaimed); **no i2c-5** — the DDC-reroute overlay is pending, per
+  the display-control notes. Audio = HDMI I2S playback only (no mic).
+  RTC ✓, watchdog ✓, gpiochip0–5 ✓ (header unsoldered on this SKU),
+  no spidev nodes (overlay off), no PCI.
+- **Perf context:** idle 39.4 °C; 3.7 GiB RAM (213 MiB used at idle);
+  zram 1.8 G swap.
+
+### OS research (Dec 2026)
+
+- **Radxa official** (radxa-build/radxa-zero3): latest rsdk-b1 = Debian
+  12 Bookworm **KDE desktop only** (CLI/Xfce dropped or broken); Mesa 22
+  → no Vulkan. Not our fit.
+- **Armbian**: Zero 3W/3E supported; candidate =
+  `Armbian_26.8.1_Radxa-zero3_trixie_vendor_6.1.115_minimal` (Trixie +
+  vendor 6.1 — keeps VPU, avoids the mainline USB-C/USB3 quirks reported
+  on this board; Armbian builds the AIC8800 WiFi/BT DKMS).
+- **NixOS**: ritiek/nixos-radxa-zero-3 (same BSP 6.1 tree) — declarative
+  option. DietPi: supported (SDR104 overlay). OpenWrt/ROCKNIX: niche.
+- **AIC8800 is out-of-tree on every kernel** (mainline merge patch in
+  flight on LKML Nov 2026; ronnyf driver covers 6.0–7.3; MiSTer
+  Buildroot 6.18 ships an aic8800 package) — Wi-Fi/BT is a module
+  regardless of distro choice.
+- **Verdict:** (1) bench on Debian 11 as-is (everything works today);
+  (2) flash Armbian Trixie vendor 6.1 minimal to the new SD card —
+  bench-from-SD per the original plan, eMMC untouched as fallback;
+  verify aic8800 WiFi+BT, `vulkaninfo` (panvk on G52), CEC and VPU
+  there; (3) product path = build our own minimal image (Buildroot for
+  iteration speed, Yocto for reproducibility/OTA): vendor-6.1 kernel +
+  aic8800 + mesa-panvk + cage/wlroots + dropbear + blood services —
+  "the blood embedded OS". The FAQ's Yocto repo (aidenpearce1918) is
+  docs+CI only — no meta-layer to reuse. Lens: only HW limits are real
+  (kernel/drivers); userland is cheap to rebuild.
+
+### Blood scoping (v0.0.19, first public pre-alpha, released 2026-12-22)
+
+- github.com/anomalyco/blood (MIT, 4.5k★): self-hosting compiler,
+  native+WASM, ownership without GC, structured concurrency, `@derive`
+  codegen, property tests + model checking. Bundled: `ui` (native GPU
+  windows), `tui`/`vt`, `sql`+`bsqlite` (SQLite written in Blood),
+  `http`/`grpc`/`jsonrpc`, `otel`/`metrics`, toml/yaml/csv/proto,
+  compress, image/audio.
+- **Fit on this board:** glibc 2.31 ≥ 2.27 ✓; linux-arm64 release
+  archive ("generic") ✓; A55×4@1.8 GHz adequate; needs Clang 16+ (board
+  has llvm-11 libs, no clang binary — bullseye clang too old →
+  apt.llvm.org or cross-compile from the Mac).
+- **Plan:** (1) cross-compile on the Mac → scp binaries; validate
+  runtime perf (bgrep/bjq vs coreutils). (2) TUI apps + an
+  http+bsqlite portal-API candidate run on this OS today. (3) The
+  Electron replacement (`blood ui`) needs the 6.x/panvk image + Wayland
+  stack + Clang 19+ — pairs with the OS move and the display work.
+  (4) WASM builds (25–27% smaller than Rust) for browser-served portal
+  UI. Caveats: pre-alpha, no back-compat before 1.0, TLS/crypto
+  unaudited (terminate TLS in front).
+
+### Purchases / access notes
+
+- **SD card to buy:** SanDisk Extreme 64 GB microSDXC A2/V30/U3
+  (SDSQXAH-064G, 170/80 MB/s) ~AU$33–52 (centrecom $45; SKU going EOL
+  at some retailers — Samsung PRO Plus 64 GB A2/V30 as the equivalent
+  fallback; MAX ENDURANCE only if 24/7-from-SD). Slot caps ~90 MB/s
+  anyway; A2 random I/O + endurance matter more than seq speed.
+- Board access: `ssh radxa@192.168.1.77` (ed25519 key installed from
+  the Mac); adb chain = uid 2000 + CAP 0xc0 only (mount/dmesg/ping
+  EPERM — use SSH); `su - radxa` (pw radxa) + `sudo -S`; adbd refuses
+  root ("production build"). Default creds radxa/radxa — change them.
+- JEESTON alignment: the seller's 2026-12-21 "no DDC/CEC" answer doesn't
+  change the board-side plan — the display-control self-tests run
+  against a known-good monitor (Dell P2424HT has DDC/CI) regardless;
+  the I2C5 DDC-reroute overlay stays queued against that monitor.
