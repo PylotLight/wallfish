@@ -638,3 +638,25 @@ Radxa Debian 11 image, kernel 5.10.160-26-rk356x vendor BSP (Jan 2024).
   change the board-side plan — the display-control self-tests run
   against a known-good monitor (Dell P2424HT has DDC/CI) regardless;
   the I2C5 DDC-reroute overlay stays queued against that monitor.
+
+### eMMC flash saga + stock restore pending (2026-12-23, same day)
+
+Flashed the eMMC in place with **Armbian 26.11.3 trixie vendor 6.1.172
+minimal** (sha256-verified write). The board never became visible again
+(no USB gadget, `.77` silent) — the new OS has no Myrtle config and no
+monitor is attached; booted-headless vs boot-stuck is unresolved. The
+rkdeveloptool maskrom path is walled: its parser wants a classic
+BOOT/LDR loader object with a trailing CRC, and both images ship RKNS
+containers instead (built the tool from source and patched the tag
+check; every candidate rejected). The **stock b6 Debian image** (whose
+Jan-10-2024 kernel build matches the board's original image exactly) is
+downloaded on the bench Mac, alongside a **patched Armbian image**
+(Myrtle netplan + SSH key baked in) — both re-flashable via SD card when
+a reader (or monitor + keyboard) turns up. Stock-restore plan without a
+reader: boot Armbian from the console → `nmtui` Myrtle → SSH in → `dd`
+the stock image to the eMMC from inside. Board was power-cycled and
+left to retry its eMMC boot; not bricked (boot0 loader untouched, all
+images re-downloadable). Armbian boot-chain note: its `/boot` carries
+`boot.scr` + `armbianEnv.txt` (Armbian-u-boot flow), while stock Debian
+used `/boot/extlinux` — if eMMC boot0 holds the old 2024-era uboot it
+may not find Armbian's boot files (unproven shadow theory).
