@@ -81,7 +81,7 @@ vendor BSP). Full dated record: [research-log.md](research-log.md)
 - **Wi-Fi = AIC8800D80 confirmed** (the "much less certain" branch of
   the module-revision note above): `aic8800_fdrv` v6.4.3.0 (DKMS) +
   `aic8800_bsp` on SDIO mmc2. Wi-Fi 6 HE 1x1 40 MHz — PHY up to
-  206.5 Mbit/s, measured ~80 Mbit/s on Myrtle 5 GHz ch48 (-63 dBm),
+  206.5 Mbit/s, measured ~80 Mbit/s on home 5 GHz ch48 (-63 dBm),
   ping gw 3.4 ms. WoWLAN present but disabled; suspend→wake still
   untested — the bullet above stands.
 - **Bluetooth: hci0 present but DOWN** — UART HCI init times out, zeroed
@@ -115,11 +115,11 @@ vendor BSP). Full dated record: [research-log.md](research-log.md)
   path = build our own Buildroot/Yocto image (vendor 6.1 + aic8800 +
   mesa-panvk + cage + blood services). Rationale and full comparison in
   the research-log entry.
-- **Access:** `ssh radxa@192.168.1.77` (key installed); the adb chain
+- **Access:** `ssh radxa@<radxa-ip>` (key installed); the adb chain
   lacks CAP_SYS_ADMIN/SYSLOG/NET_RAW (mount/dmesg/ping need SSH).
-  Default creds radxa/radxa — change them.
+  Change the image's default credentials on first login.
 
-## Display: 32″ touch IPS (lock-down shortlist, updated 2026-12-15)
+## Display: 32″ touch IPS (lock-down shortlist, updated 2026-12-23)
 
 Criteria, in order: true IPS (glancing-angle colour stability across a room),
 PCAP touch that is **USB HID** (Linux `hid-multitouch`, no vendor driver),
@@ -219,7 +219,9 @@ fails — `wlr-randr --output <conn> --off` (output _management_, which Cage
 does implement) is the testable blanking path, and what the monitor then
 does on signal loss (true standby vs "No signal" OSD loop vs backlight
 stays on) is per-model and unverified for the JEESTON. The Zero 3W
-schematic/DT do wire HDMI CEC (`HDMI_TX_CEC_PORT`) — runtime unproven,
+schematic/DT wire HDMI CEC (`HDMI_TX_CEC_PORT`) and the Dec 23 bench
+confirmed it runtime-present on the board (`/dev/cec0` + `dw_hdmi_cec`
+loaded; HDMI disconnected pending a monitor) —
 and per the **2026-12-21 seller answer the JEESTON sink implements
 neither CEC nor DDC/CI** ("technical team has tested it… unable to
 support this feature"). Asked separately on **2026-12-22**, the seller

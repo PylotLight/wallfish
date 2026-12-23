@@ -535,7 +535,7 @@ Radxa Debian 11 image, kernel 5.10.160-26-rk356x vendor BSP (Jan 2024).
   `aic8800_bsp`, on SDIO mmc2 (`fe2c0000.dwmmc`; DT `non-removable` +
   `mmc-pwrseq` + `keep-power-in-suspend` + `sdio-pwrseq` — the hardware
   hooks for suspend-wake exist). Wi-Fi 6 HE 1x1 40 MHz: PHY up to
-  206.5 Mbit/s (MCS8); measured ~80 Mbit/s on Myrtle 5 GHz ch48
+  206.5 Mbit/s (MCS8); measured ~80 Mbit/s on home 5 GHz ch48
   (-63 dBm); ping gw 3.4 ms avg, 0% loss. `iw phy0 wowlan show`:
   WoWLAN disabled (default). Suspend→magic-packet wake: untested.
 - **Bluetooth:** hci0 (UART) + bluetoothd active, but the controller
@@ -625,10 +625,10 @@ Radxa Debian 11 image, kernel 5.10.160-26-rk356x vendor BSP (Jan 2024).
   at some retailers — Samsung PRO Plus 64 GB A2/V30 as the equivalent
   fallback; MAX ENDURANCE only if 24/7-from-SD). Slot caps ~90 MB/s
   anyway; A2 random I/O + endurance matter more than seq speed.
-- Board access: `ssh radxa@192.168.1.77` (ed25519 key installed from
-  the Mac); adb chain = uid 2000 + CAP 0xc0 only (mount/dmesg/ping
-  EPERM — use SSH); `su - radxa` (pw radxa) + `sudo -S`; adbd refuses
-  root ("production build"). Default creds radxa/radxa — change them.
+- Board access: `ssh radxa@<radxa-ip>` (ed25519 key installed); adb
+  chain = uid 2000 + CAP 0xc0 only (mount/dmesg/ping EPERM — use SSH);
+  `su - radxa` + `sudo -S`; adbd refuses root ("production build").
+  Change the image's default credentials on first login.
 - JEESTON alignment: the seller's 2026-12-21 "no DDC/CEC" answer doesn't
   change the board-side plan — the display-control self-tests run
   against a known-good monitor (Dell P2424HT has DDC/CI) regardless;

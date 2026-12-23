@@ -133,7 +133,7 @@ the new release. The old release stays for rollback. Older flat installs
 
 | Where | How |
 | --- | --- |
-| k3s / NAS | `git pull && ./deploy/apply.sh`, or roll a new image. In-app update deliberately refuses: the pod's ConfigMap is read-only. |
+| k3s / NAS | In-app update via PVC-staged releases (`/state/releases/current`) after a one-time deployment of the self-update-capable manifest (`git pull && ./deploy/apply.sh`); `apply.sh` still handles manifest/image changes. See `INSTALL.md`. |
 | Standalone binary | Settings → Updates → **Update now** (versioned self-update above). |
 | Source checkout / dev | Settings → Updates copies `portal/` files and asks for a restart. |
 | Panel | Nothing. New UI/features arrive when the NAS is updated; only the shell itself changes rarely. |

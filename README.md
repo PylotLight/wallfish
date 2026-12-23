@@ -52,7 +52,7 @@
 - ✅ **Devices** — LIFX LAN protocol implemented in the portal (discovery, poll, power/brightness/temperature); generic MQTT switch/lock/climate tiles and scenes from `portal.json`
 - ✅ **News** — RSS ticker + notification tab; defaults to the Tech pack (Hacker News + Wccftech), fully editable feeds
 - ✅ **Mini-apps** (each gateable in Settings) — Notes with on-screen keyboard, Japanese kana/kanji study, Maps, AI search popup, Telegram/Discord chat, push-to-talk voice
-- ✅ **Updates** — in-app check/apply from a release manifest (SHA256-verified, registry preserved): standalone binaries stage a new versioned release and restart into it; source installs copy files; Kubernetes installs update on the server. Plus versioned install bundles
+- ✅ **Updates** — in-app check/apply from a release manifest (SHA256-verified, registry preserved): standalone binaries stage a new versioned release and restart into it; source installs copy files; Kubernetes installs stage verified releases on the state PVC and restart into them (after a one-time apply of the self-update-capable manifest). Plus versioned install bundles
 - ✅ **Electron kiosk shell** — fullscreen lockdown, display blanking on sleep, embedded-server fallback mode for standalone panels
 
 ## ⚡ Quick start
@@ -151,11 +151,11 @@ real device integrations or panel hardware rendering.
 
 - [Architecture](docs/architecture.md) · [Design](docs/design.md) · [Features](docs/features.md) · [Roadmap](docs/roadmap.md)
 - [Hardware & products](docs/hardware.md) · [Surface Book test rig](docs/surface-book-test-rig.md) · [Deployment shapes](docs/deployment.md)
-- [Decisions (ADRs)](docs/decisions/) · [Research log](docs/research-log.md) · [Install](INSTALL.md)
+- [Decisions (ADRs)](docs/decisions/) · [Research log](docs/research-log.md) · [Native panel migration](docs/native-panel-migration.md) · [Install](INSTALL.md)
 
 ## 📌 Status
 
-Working prototype, currently `v0.2.4`: the portal runs on a home k3s cluster driving two real LIFX lights, and the Electron shell is the test-rig display on a Surface Book 1. Calendar/camera/media integrations and the final Radxa + panel hardware pick are roadmap phases — see [`docs/roadmap.md`](docs/roadmap.md).
+Working prototype, currently `v0.2.26`: the portal runs on a home k3s cluster driving two real LIFX lights, and the Electron shell is the test-rig display on a Surface Book 1. Calendar/camera/media integrations and the final Radxa + panel hardware pick are roadmap phases — see [`docs/roadmap.md`](docs/roadmap.md).
 
 ## 🤝 Contributing
 
