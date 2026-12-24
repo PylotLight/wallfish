@@ -54,8 +54,8 @@ RELEASE="$PREFIX/releases/v$VERSION"
 rm -rf "$RELEASE"
 mkdir -p "$RELEASE/portal"
 install -m 0755 "$SRC/wall-portal" "$RELEASE/wall-portal"
-for f in app.ts index.html style.css imports.d.ts package.json portal.json; do
-  install -m 0644 "$SRC/portal/$f" "$RELEASE/portal/$f"
+for f in package.json portal.json; do
+  [ -f "$SRC/portal/$f" ] && install -m 0644 "$SRC/portal/$f" "$RELEASE/portal/$f"
 done
 
 # Point releases/current at the new version atomically.

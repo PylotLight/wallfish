@@ -1,0 +1,27 @@
+/// WallFish Native Panel App (Blood 0.0.21).
+/// Exit code 75 signals the Surface Book / Linux launcher to re-exec releases/current.
+namespace wallfish.panel
+
+pub extern service PanelHost {
+    fn init() -> u64 = "wf_panel_init"
+    fn max_frames() -> u64 = "wf_panel_max_frames"
+    fn step(handle: u64, frame: u64) -> u32 = "wf_panel_step"
+    fn shutdown(handle: u64) -> u32 = "wf_panel_shutdown"
+}
+
+pub fn main() -> u8 {
+    provide { wallfish.panel.PanelHost } {
+        let handle = PanelHost.init()
+        if handle == 0u64 { return 1u8 }
+        let limit = PanelHost.max_frames()
+        let frame: u64 = 0u64
+        while true {
+            let cont = PanelHost.step(handle, frame)
+            if cont == 0u32 { break }
+            frame = frame + 1u64
+            if limit > 0u64 && frame >= limit { break }
+        }
+        let code = PanelHost.shutdown(handle)
+        code.to_u8()
+    }
+}

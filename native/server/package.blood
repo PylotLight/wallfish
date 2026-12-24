@@ -1,0 +1,24 @@
+/// WallFish Native Portal Server (Blood 0.0.21).
+/// Complete replacement for the Bun/TypeScript portal server:
+/// - Server-authoritative off/art/dashboard state machine (ADR 0003)
+/// - LIFX LAN UDP 56700, WF-RAC AC HTTP :51443, MQTT 3.1.1
+/// - Open-Meteo weather, RSS news, Art reservoir + disk-cached /art/proxy + favourites
+/// - SSE /api/events push stream + Voice pipeline proxy
+/// - First-boot Wi-Fi/SSH onboarding + built-in Remote Web Console + OTA update control
+Package {
+    name: "wallfish.server"
+    caps: []
+    entry: "wallfish.server.main"
+    ffi: .Some { value: Ffi {
+        symbols: ["wf_srv_*"]
+        linux: Link {
+            c_sources: ["server_core.c", "lifx_mqtt_wfrac.c", "wf_http.c"]
+            include_dirs: ["."]
+            c_flags: ["-std=c11", "-O2"]
+            libs: ["ssl", "crypto", "pthread", "m"]
+        }
+    } }
+    batches: [
+        Batch { name: "wallfish.server", marks: [.Leaf], include: ["main.blood"] }
+    ]
+}

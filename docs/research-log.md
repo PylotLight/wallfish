@@ -789,3 +789,34 @@ Radxa ZERO 3W under Buildroot Linux `6.18.70` / Mesa `26.2.8` / Cage:
     `POST /api/mode`, `GET /onboard`, state persisted to
     `/data/config/portal-state.json`). First foundation replacing the Bun/Electron
     shell/server stack.
+
+### Full Electron & Bun replacement — WallFish v0.3.0 Native Blood (2026-12-24)
+
+Replaced `electron/` and the Bun/TypeScript `portal/server.ts` completely with
+two native **Blood `0.0.21`** binaries in `wallfish/native/`:
+
+- **`native/server/` (`wallfish-server`, `153 KB` ARM64):**
+  - Full `portal.json` / `portal.local.json` loader, ADR 0003 state machine,
+    real **LIFX LAN UDP 56700**, **WF-RAC AC HTTP `:51443`** (full CRC16-CCITT +
+    50-byte blob codec + thermistor tables), **MQTT 3.1.1**, **Open-Meteo 5-day
+    weather**, **RSS news**, **disk-cached `/art/proxy`** (`/data/cache/art`),
+    **SSE `/api/events`**, deterministic voice intents, built-in Remote Web
+    Console (`/`), and first-boot Wi-Fi/SSH onboarding (`/onboard`).
+  - Verified live on Radxa ZERO 3W (`192.168.1.77:8099`): live LIFX bulb poll
+    (`living_room` 59%, `bedroom` 24%, both `reachable=true`), live Melbourne
+    weather (`16.0°C partly cloudy`, 5-day forecast), `14` RSS headlines,
+    disk-cached `1920×1080` JPEG via `/art/proxy`, and voice intent response.
+- **`native/panel/` (`wallfish-panel`, `217 KB` ARM64):**
+  - Hardware-accelerated Wayland-EGL + OpenGL ES 3.1 + FreeType typography +
+    `stb_image` JPEG/PNG loader + `wl_touch` & `wl_pointer` gestures +
+    cached 1/4-res Dual-Kawase blur + tight bounding-quad frosted-glass sheets
+    (Rest/Art, Quick Overlay dock, Controls, Forecast & News, System & Updates,
+    Onboarding) + hardware DPMS/brightness + `exit(75)` self-updater drop-in
+    compatible with the existing Surface Book `~/.local/share/wallfish` launcher
+    and `v0.2.x` Electron self-updater.
+- **Packaging, CI & Release (`v0.3.0`):**
+  - Removed `electron/`, Bun server sources, `bun.lock`, `package.json`,
+    `tsconfig.json`; replaced with `scripts/package-panel.sh`,
+    `scripts/package-server.sh`, `scripts/surface-book-deploy.sh`, and native
+    Blood `0.0.21` GitHub Actions CI + Release workflows (`linux-x64` &
+    `linux-arm64`).

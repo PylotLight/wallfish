@@ -1,13 +1,7 @@
 {
   "name": "wall-portal-server",
-  "version": "0.2.26",
+  "version": "0.3.0",
   "private": true,
-  "type": "module",
-  "description": "Wall Portal server: Bun/TypeScript, zero dependencies. HTTP API + state machine + MQTT + LIFX LAN + weather/news/art.",
-  "scripts": {
-    "start": "bun run server.ts",
-    "compile:aot": "bun compile server.ts --trim --outfile wall-portal",
-    "compile:jit": "bun build --compile --bytecode server.ts --outfile wall-portal-jit",
-    "compile:arm64": "bun build --compile --bytecode --target=bun-linux-arm64 server.ts --outfile wall-portal-arm64"
-  }
+  "runtime": "blood-0.0.21",
+  "description": "WallFish Native Blood 0.0.21 portal server & frosted-glass panel app."
 }

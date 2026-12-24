@@ -1,0 +1,22 @@
+/// WallFish Native 1080p60 Frosted-Glass Panel App (Blood 0.0.21).
+/// Replaces the Electron shell completely on both Radxa ZERO 3W (arm64/Cage)
+/// and Surface Book 1 (x64/Hyprland or Cage).
+/// Renders full-res artwork + cached 1/4-res Dual-Kawase frosted-glass overlays
+/// via Wayland-EGL + OpenGL ES 3.0 + FreeType + stb_image + wl_touch/wl_pointer.
+Package {
+    name: "wallfish.panel"
+    caps: []
+    entry: "wallfish.panel.main"
+    ffi: .Some { value: Ffi {
+        symbols: ["wf_panel_*"]
+        linux: Link {
+            c_sources: ["panel_host.c", "panel_render.c", "wf_http.c", "xdg-shell-client-protocol.c"]
+            include_dirs: ["."]
+            c_flags: ["-std=c11", "-O2", "-I/usr/include/freetype2"]
+            libs: ["wayland-client", "wayland-egl", "EGL", "GLESv2", "freetype", "ssl", "crypto", "pthread", "m"]
+        }
+    } }
+    batches: [
+        Batch { name: "wallfish.panel", marks: [.Leaf], include: ["main.blood"] }
+    ]
+}

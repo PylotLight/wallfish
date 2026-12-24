@@ -8,42 +8,46 @@ on:
 permissions:
   contents: read
 
+env:
+  BLOOD_VERSION: v0.0.21
+
 jobs:
-  check:
+  build-and-smoke:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: canary
-      - name: Install root toolchain
-        run: bun install --frozen-lockfile
-      # Electron types must exist before `bun check` sees electron/*.ts.
-      - name: Install Electron shell deps
-        run: bun install --cwd electron --frozen-lockfile
-      - name: Typecheck
-        run: bun run typecheck
-      - name: Format check
-        run: bun run fmt:check
-      # A package.json script literally named "lint" makes canary `bun lint`
-      # recurse into itself, so lint is invoked directly with --no-script.
-      # The two rules are off: pragmatic any-typing and empty catch blocks.
-      - name: Lint
+      - name: Install native build dependencies
         run: |
-          bun lint --no-script --rule '@typescript-eslint/no-explicit-any: off' --rule 'no-empty: off' portal/*.ts electron/*.ts
-      - name: Build Electron shell
-        run: bun run --cwd electron build
-      - name: Smoke-test the portal server
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            clang lld pkg-config libwayland-dev libegl-dev libgles2-mesa-dev \
+            libfreetype-dev libssl-dev ca-certificates
+      - name: Install Blood ${{ env.BLOOD_VERSION }}
         run: |
-          mkdir -p /tmp/wp-art
-          ART_DIR=/tmp/wp-art PORT=18123 PORTAL_STATE_FILE=/tmp/wp-state.json \
-            bun run portal/server.ts > /tmp/wp-server.log 2>&1 &
-          SERVER_PID=$!
-          trap 'kill $SERVER_PID 2>/dev/null || true; cat /tmp/wp-server.log' EXIT
-          for i in $(seq 1 30); do
-            curl -fsS http://127.0.0.1:18123/api/state > /tmp/wp-state-api.json 2>/dev/null && break
-            sleep 1
+          mkdir -p /tmp/blood
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/${BLOOD_VERSION}/blood-${BLOOD_VERSION#v}-linux-x86_64.tar.gz" \
+            | tar -xz -C /tmp/blood
+          /tmp/blood/blood --version
+      - name: Build native Blood server & panel (x64)
+        env:
+          BLOOD_CPU: x86-64-v2
+        run: |
+          (cd native/server && /tmp/blood/blood build --release -o wallfish-server)
+          (cd native/panel  && /tmp/blood/blood build --release -o wallfish-panel)
+          ls -lh native/server/wallfish-server native/panel/wallfish-panel
+      - name: Smoke-test native Blood server
+        run: |
+          mkdir -p /tmp/wf-art
+          ART_DIR=/tmp/wf-art PORT=18123 PORTAL_STATE_FILE=/tmp/wf-state.json \
+            WALL_PORTAL_CONFIG=portal/portal.json \
+            ./native/server/wallfish-server > /tmp/wf-server.log 2>&1 &
+          PID=$!
+          trap 'kill $PID 2>/dev/null || true; cat /tmp/wf-server.log' EXIT
+          for i in $(seq 1 20); do
+            curl -fsS http://127.0.0.1:18123/api/health && break
+            sleep 0.5
           done
-          python3 -c "import json; s=json.load(open('/tmp/wp-state-api.json')); assert s['mode'] in ('off','art','dashboard'), s['mode']; assert 'settings' in s; print('state ok:', s['mode'])"
-          curl -fsS http://127.0.0.1:18123/app.js | head -3
-          python3 -c "import json; json.load(open('/tmp/wp-state-api.json')); print('api json ok')"
+          curl -fsS http://127.0.0.1:18123/api/state | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['mode']=='art'; assert len(d['devices'])>=1; print('state ok:', d['version'], d['runtime'])"
+          curl -fsS http://127.0.0.1:18123/api/artlist | python3 -c "import json,sys; a=json.load(sys.stdin); assert len(a)>=1; print('artlist ok:', len(a))"
+          curl -fsS http://127.0.0.1:18123/ | grep -q "WallFish Native Console"
+          curl -fsS http://127.0.0.1:18123/onboard | grep -q "WallFish Onboarding"

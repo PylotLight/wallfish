@@ -1,0 +1,22 @@
+/// WallFish Native Portal Server (Blood 0.0.21).
+namespace wallfish.server
+
+pub extern service ServerHost {
+    fn start(port: i32) -> u64 = "wf_srv_start"
+    fn tick(handle: u64) -> u32 = "wf_srv_tick"
+    fn stop(handle: u64) -> () = "wf_srv_stop"
+}
+
+pub fn main() -> u8 {
+    provide { wallfish.server.ServerHost } {
+        let handle = ServerHost.start(8099)
+        if handle == 0u64 { return 1u8 }
+        while true {
+            if ServerHost.tick(handle) == 0u32 {
+                break
+            }
+        }
+        ServerHost.stop(handle)
+        0u8
+    }
+}
