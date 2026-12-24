@@ -1,25 +1,13 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: kiosk-test
----
-# Retained only: dormant Home Assistant test data from iteration 1.
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: ha-config
-  namespace: kiosk-test
-spec:
-  accessModes: [ReadWriteOnce]
-  resources:
-    requests:
-      storage: 1Gi
+  name: wallfish
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: wall-portal-state
-  namespace: kiosk-test
+  name: wallfish-state
+  namespace: wallfish
 spec:
   accessModes: [ReadWriteOnce]
   resources:
@@ -30,7 +18,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: mosquitto-config
-  namespace: kiosk-test
+  namespace: wallfish
 data:
   mosquitto.conf: |
     listener 1883
@@ -44,7 +32,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: mosquitto
-  namespace: kiosk-test
+  namespace: wallfish
 spec:
   replicas: 1
   selector:
@@ -60,8 +48,8 @@ spec:
             - {containerPort: 1883}
             - {containerPort: 9001}
           resources:
-            requests: {cpu: 10m, memory: 32Mi}
-            limits: {cpu: 100m, memory: 128Mi}
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
           volumeMounts:
             - {name: config, mountPath: /mosquitto/config}
       volumes:
@@ -72,7 +60,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: mosquitto
-  namespace: kiosk-test
+  namespace: wallfish
 spec:
   selector: {app: mosquitto}
   ports:
@@ -83,7 +71,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: mosquitto-lb
-  namespace: kiosk-test
+  namespace: wallfish
 spec:
   type: LoadBalancer
   selector: {app: mosquitto}
@@ -93,17 +81,17 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: kiosk-sim
-  namespace: kiosk-test
+  name: wallfish-server
+  namespace: wallfish
 spec:
   replicas: 1
   strategy:
     type: Recreate
   selector:
-    matchLabels: {app: kiosk-sim}
+    matchLabels: {app: wallfish-server}
   template:
     metadata:
-      labels: {app: kiosk-sim}
+      labels: {app: wallfish-server}
     spec:
       initContainers:
         - name: fetch-blood-portal
@@ -114,7 +102,7 @@ spec:
             - name: WALL_VERSION
               valueFrom:
                 configMapKeyRef:
-                  name: kiosk-sim-app
+                  name: wallfish-config
                   key: version
           command:
             - sh
@@ -122,7 +110,7 @@ spec:
             - |
               ARCH=$(uname -m)
               case "$ARCH" in x86_64) ARCH=x64 ;; aarch64|arm64) ARCH=arm64 ;; esac
-              VER=$(tr -d '[:space:]' <<< "$WALL_VERSION" 2>/dev/null || printf '%s' "$WALL_VERSION" | tr -d '[:space:]')
+              VER=$(printf '%s' "$WALL_VERSION" | tr -d '[:space:]')
               REL="/state/releases/blood-v${VER}-${ARCH}"
               if [ ! -x "$REL/wall-portal" ]; then
                 mkdir -p "$REL" /tmp/dl
@@ -142,7 +130,7 @@ spec:
           volumeMounts:
             - {name: state, mountPath: /state}
       containers:
-        - name: kiosk-sim
+        - name: wallfish-server
           image: ubuntu:24.04
           command: ["/state/releases/current/wall-portal"]
           env:
@@ -150,7 +138,7 @@ spec:
             - {name: ART_DIR, value: "/art"}
             - {name: PORTAL_STATE_FILE, value: "/state/portal-state.json"}
             - {name: PORTAL_NOTES_FILE, value: "/state/portal-notes.json"}
-            - {name: WALL_PORTAL_CONFIG, value: "/bootstrap/portal.json"}
+            - {name: WALL_PORTAL_CONFIG, value: "/config/portal.json"}
             - {name: MQTT_HOST, value: mosquitto}
             - {name: MQTT_PORT, value: "1883"}
             - {name: TZ, value: Australia/Melbourne}
@@ -165,35 +153,35 @@ spec:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {cpu: 200m, memory: 128Mi}
           volumeMounts:
-            - {name: app, mountPath: /bootstrap, readOnly: true}
+            - {name: config, mountPath: /config, readOnly: true}
             - {name: art, mountPath: /art}
             - {name: state, mountPath: /state}
       volumes:
-        - name: app
-          configMap: {name: kiosk-sim-app}
+        - name: config
+          configMap: {name: wallfish-config}
         - name: art
           emptyDir: {}
         - name: state
           persistentVolumeClaim:
-            claimName: wall-portal-state
+            claimName: wallfish-state
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: kiosk-sim
-  namespace: kiosk-test
+  name: wallfish-server
+  namespace: wallfish
 spec:
-  selector: {app: kiosk-sim}
+  selector: {app: wallfish-server}
   ports:
     - {name: http, port: 8080, targetPort: 8080}
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: kiosk-sim-lb
-  namespace: kiosk-test
+  name: wallfish-server-lb
+  namespace: wallfish
 spec:
   type: LoadBalancer
-  selector: {app: kiosk-sim}
+  selector: {app: wallfish-server}
   ports:
     - {name: http, port: 8099, targetPort: 8080}
