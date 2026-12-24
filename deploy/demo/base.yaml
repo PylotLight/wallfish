@@ -68,6 +68,8 @@ spec:
       initContainers:
         - name: fetch-blood-portal
           image: curlimages/curl:latest
+          securityContext:
+            runAsUser: 0
           env:
             - name: WALL_VERSION
               valueFrom:
