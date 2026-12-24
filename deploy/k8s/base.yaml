@@ -3,9 +3,7 @@ kind: Namespace
 metadata:
   name: kiosk-test
 ---
-# Retained only: dormant Home Assistant test data from the first iteration.
-# Nothing mounts this anymore (portal no longer uses HA). Delete manually if unwanted:
-#   kubectl delete pvc ha-config -n kiosk-test
+# Retained only: dormant Home Assistant test data from iteration 1.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -58,7 +56,6 @@ spec:
       containers:
         - name: mosquitto
           image: eclipse-mosquitto:2
-          # image default CMD runs /mosquitto/config/mosquitto.conf (mounted below)
           ports:
             - {containerPort: 1883}
             - {containerPort: 9001}
@@ -109,56 +106,64 @@ spec:
       labels: {app: kiosk-sim}
     spec:
       initContainers:
-        - name: art-download
+        - name: fetch-blood-portal
           image: curlimages/curl:latest
-          command:
-            - sh
-            - -c
-            - |
-              mkdir -p /art
-              for i in 1 2 3 4 5 6; do
-                curl -fsSL --max-time 30 -o /art/photo$i.jpg "https://picsum.photos/seed/kiosk$i/1920/1080" || echo "download $i failed (online art sources will be used)"
-              done
-              ls -la /art || true
-          volumeMounts:
-            - {name: art, mountPath: /art}
-      containers:
-        - name: kiosk-sim
-          image: oven/bun:canary
+          env:
+            - name: WALL_VERSION
+              valueFrom:
+                configMapKeyRef:
+                  name: kiosk-sim-app
+                  key: version
           command:
             - sh
             - -ec
             - |
-              mkdir -p /state/releases
-              if [ ! -f /state/releases/current/server.ts ]; then
-                seed="$(mktemp -d /state/releases/bootstrap-XXXXXX)"
-                cp /bootstrap/* "$seed/"
-                ln -s "$(basename "$seed")" /state/releases/current.new
-                mv -Tf /state/releases/current.new /state/releases/current
+              ARCH=$(uname -m)
+              case "$ARCH" in x86_64) ARCH=x64 ;; aarch64|arm64) ARCH=arm64 ;; esac
+              VER=$(tr -d '[:space:]' <<< "$WALL_VERSION" 2>/dev/null || printf '%s' "$WALL_VERSION" | tr -d '[:space:]')
+              REL="/state/releases/blood-v${VER}-${ARCH}"
+              if [ ! -x "$REL/wall-portal" ]; then
+                mkdir -p "$REL" /tmp/dl
+                BASE="https://github.com/PylotLight/wallfish/releases/download/v${VER}"
+                TAR="wall-portal-v${VER}-linux-${ARCH}.tar.gz"
+                curl -fsSL "$BASE/$TAR" -o "/tmp/dl/$TAR"
+                curl -fsSL "$BASE/${TAR}.sha256" -o "/tmp/dl/${TAR}.sha256"
+                (cd /tmp/dl && sha256sum -c "${TAR}.sha256")
+                tar -xzf "/tmp/dl/$TAR" -C /tmp/dl
+                cp "/tmp/dl/wall-portal-v${VER}-linux-${ARCH}/wall-portal" "$REL/wall-portal"
+                chmod +x "$REL/wall-portal"
+                rm -rf /tmp/dl
               fi
-              exec bun run /state/releases/current/server.ts
+              ln -sfn "blood-v${VER}-${ARCH}" /state/releases/current.new
+              mv -Tf /state/releases/current.new /state/releases/current
+              mkdir -p /state/art-cache
+          volumeMounts:
+            - {name: state, mountPath: /state}
+      containers:
+        - name: kiosk-sim
+          image: ubuntu:24.04
+          command: ["/state/releases/current/wall-portal"]
           env:
             - {name: PORT, value: "8080"}
             - {name: ART_DIR, value: "/art"}
             - {name: PORTAL_STATE_FILE, value: "/state/portal-state.json"}
-            - {name: WALL_MANAGED, value: "1"}
-            - {name: WALL_K8S_RELEASES_DIR, value: "/state/releases"}
+            - {name: PORTAL_NOTES_FILE, value: "/state/portal-notes.json"}
             - {name: WALL_PORTAL_CONFIG, value: "/bootstrap/portal.json"}
             - {name: MQTT_HOST, value: mosquitto}
             - {name: MQTT_PORT, value: "1883"}
             - {name: TZ, value: Australia/Melbourne}
             - {name: SHOWFLOW_URL, value: "http://showflow.showflow.svc.cluster.local"}
-            # Optional: set via a Secret to enable the Immich art proxy in portal.json
-            # - {name: IMMICH_API_KEY, valueFrom: {secretKeyRef: {name: immich-api, key: api-key}}}
           ports:
             - {containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /api/health, port: 8080}
+            initialDelaySeconds: 2
+            periodSeconds: 10
           resources:
-            requests: {cpu: 25m, memory: 32Mi}
+            requests: {cpu: 10m, memory: 16Mi}
             limits: {cpu: 200m, memory: 128Mi}
           volumeMounts:
             - {name: app, mountPath: /bootstrap, readOnly: true}
-            # Writable so the portal's online-art proxy disk cache works
-            # (bounded prune in server.ts); initContainer seeds photos here.
             - {name: art, mountPath: /art}
             - {name: state, mountPath: /state}
       volumes:

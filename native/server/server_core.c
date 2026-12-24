@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "wf_http.h"
 #include "lifx_mqtt_wfrac.h"
+#include "features_ext.h"
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -22,11 +23,11 @@
 #include <time.h>
 #include <unistd.h>
 
-#define WF_VERSION "0.3.0"
+#define WF_VERSION "0.3.1"
 #define MAX_DEVICES 24
 #define MAX_SCENES 12
 #define MAX_NEWS 20
-#define MAX_ART 64
+#define MAX_ART 256
 #define MAX_EVENTS 32
 #define MAX_SSE 16
 
@@ -164,6 +165,9 @@ typedef struct {
     /* SSE subscribers */
     SseClient sse[MAX_SSE];
     pthread_mutex_t sse_mu;
+
+    /* Extended cluster/tracking features (Showflow, timers, notes, auth, chat, WoL, demo) */
+    WfExtState ext;
 } Server;
 
 static Server *g_srv = NULL;
@@ -603,7 +607,24 @@ static void init_art_reservoir(Server *s) {
     pthread_mutex_unlock(&s->mu);
 }
 
+static void add_art_cb(void *ctx, const char *url, const char *label, const char *source) {
+    Server *s = (Server *)ctx;
+    pthread_mutex_lock(&s->mu);
+    for (int i = 0; i < s->art_count; i++) {
+        if (strcmp(s->art[i].url, url) == 0) { pthread_mutex_unlock(&s->mu); return; }
+    }
+    if (s->art_count < MAX_ART) {
+        ArtItem *a = &s->art[s->art_count++];
+        memset(a, 0, sizeof(*a));
+        snprintf(a->url, sizeof(a->url), "%s", url);
+        snprintf(a->label, sizeof(a->label), "%s", label);
+        snprintf(a->source, sizeof(a->source), "%s", source);
+    }
+    pthread_mutex_unlock(&s->mu);
+}
+
 static void poll_devices(Server *s) {
+    if (s->ext.demo_mode) return;
     int n = 0;
     Device snap[MAX_DEVICES];
     pthread_mutex_lock(&s->mu);
@@ -700,15 +721,73 @@ static void check_updates_now(Server *s) {
     wf_http_resp_free(&r);
 }
 
+static void actuate_device_power(Server *s, int idx, bool on) {
+    if (idx < 0 || idx >= s->device_count) return;
+    pthread_mutex_lock(&s->mu);
+    Device dev = s->devices[idx];
+    pthread_mutex_unlock(&s->mu);
+    if (s->ext.demo_mode) {
+        pthread_mutex_lock(&s->mu);
+        s->devices[idx].on = on; s->devices[idx].reachable = true; s->state_ver++;
+        pthread_mutex_unlock(&s->mu);
+        sse_broadcast(s, "demo");
+        return;
+    }
+    if (strcmp(dev.type, "lifx") == 0 && dev.ip[0]) {
+        if (wf_lifx_set_power(dev.ip, dev.serial, on)) {
+            pthread_mutex_lock(&s->mu);
+            s->devices[idx].on = on; s->devices[idx].reachable = true; s->state_ver++;
+            pthread_mutex_unlock(&s->mu);
+            sse_broadcast(s, "timer-lifx");
+        }
+    } else if (strcmp(dev.type, "wfrac") == 0 && dev.ip[0] && dev.aircon_id[0]) {
+        WfWfracState ws = {0};
+        if (wf_wfrac_set(dev.ip, dev.aircon_id, 1, on, NULL, 0, 0, NULL, &ws)) {
+            pthread_mutex_lock(&s->mu);
+            s->devices[idx].on = ws.operation; s->devices[idx].value = ws.preset_temp; s->state_ver++;
+            pthread_mutex_unlock(&s->mu);
+            sse_broadcast(s, "timer-wfrac");
+        }
+    } else if (dev.command_topic[0]) {
+        wf_mqtt_publish(dev.command_topic, on ? dev.payload_on : dev.payload_off, false);
+        pthread_mutex_lock(&s->mu);
+        s->devices[idx].on = on; s->state_ver++;
+        pthread_mutex_unlock(&s->mu);
+        sse_broadcast(s, "timer-mqtt");
+    }
+}
+
 static void *bg_worker(void *arg) {
     Server *s = (Server *)arg;
-    time_t last_weather = 0, last_news = 0, last_poll = 0, last_upd = 0;
+    time_t last_weather = 0, last_news = 0, last_poll = 0, last_upd = 0, last_sf = 0, last_art = 0;
     while (s->running) {
         time_t now = time(NULL);
         if (now - last_weather >= 900) { fetch_weather(s); last_weather = now; }
         if (now - last_news >= 1800) { fetch_news(s); last_news = now; }
         if (now - last_poll >= 20) { poll_devices(s); last_poll = now; }
+        if (now - last_sf >= 60) { wf_ext_refresh_showflow(&s->ext); last_sf = now; }
+        if (now - last_art >= 1800) { wf_ext_fetch_online_art(add_art_cb, s); last_art = now; }
         if (now - last_upd >= 3600) { check_updates_now(s); last_upd = now; }
+
+        /* Fire expired device timers */
+        int64_t now_epoch_ms = (int64_t)now * 1000LL;
+        for (int i = 0; i < MAX_TIMERS; i++) {
+            char did[48] = {0}; bool fire_on = false; bool fire = false;
+            pthread_mutex_lock(&s->mu);
+            if (s->ext.timers[i].active && s->ext.timers[i].at_ms <= now_epoch_ms) {
+                snprintf(did, sizeof(did), "%s", s->ext.timers[i].dev_id);
+                fire_on = s->ext.timers[i].on;
+                s->ext.timers[i].active = false;
+                log_event_locked(s, "Device timer fired");
+                fire = true;
+            }
+            pthread_mutex_unlock(&s->mu);
+            if (fire) {
+                for (int d = 0; d < s->device_count; d++) {
+                    if (strcmp(s->devices[d].id, did) == 0) { actuate_device_power(s, d, fire_on); break; }
+                }
+            }
+        }
 
         /* ADR 0003 idle transitions */
         bool mode_changed = false;
@@ -847,7 +926,15 @@ static char *build_state_json(Server *s) {
         char ev[320]; wf_json_escape(s->events[i], ev, sizeof(ev));
         o += snprintf(b + o, cap - (size_t)o, "%s\"%s\"", i ? "," : "", ev);
     }
-    o += snprintf(b + o, cap - (size_t)o, "]}");
+    char timers_j[2048];
+    wf_ext_append_timers_json(&s->ext, timers_j, sizeof(timers_j));
+    o += snprintf(b + o, cap - (size_t)o,
+        "],\"demo\":%s,\"art_reservoir\":{\"total\":%d},\"device_timers\":%s,"
+        "\"showflow_configured\":%s,\"panel_mac\":\"%s\",\"panel_ip\":\"%s\","
+        "\"routines\":[{\"id\":\"good_night\",\"name\":\"Good Night\"},{\"id\":\"morning\",\"name\":\"Morning\"},"
+        "{\"id\":\"all_lights_on\",\"name\":\"All Lights On\"},{\"id\":\"all_lights_off\",\"name\":\"All Lights Off\"}]}",
+        s->ext.demo_mode ? "true" : "false", s->art_count, timers_j,
+        s->ext.showflow_url[0] ? "true" : "false", s->ext.panel_mac, s->ext.panel_ip);
     pthread_mutex_unlock(&s->mu);
     return b;
 }
@@ -876,33 +963,52 @@ static const char REMOTE_HTML[] =
 "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
 "<title>WallFish Native Portal</title><style>"
 "*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at 20% 20%,#1b2c4a,#090d16 70%);color:#eef4ff;font:15px/1.45 system-ui,sans-serif;padding:20px}"
-".wrap{max-width:780px;margin:0 auto;display:grid;gap:14px}"
+".wrap{max-width:860px;margin:0 auto;display:grid;gap:14px}"
 ".glass{padding:18px 20px;border-radius:20px;background:rgba(255,255,255,.08);backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.15)}"
-"h1,h2{margin:0 0 8px}h1{font-size:22px}h2{font-size:15px;color:#9eb5db;text-transform:uppercase;letter-spacing:.08em}"
+"h1,h2{margin:0 0 8px}h1{font-size:22px}h2{font-size:14px;color:#9eb5db;text-transform:uppercase;letter-spacing:.08em}"
 ".row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}"
-".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}"
-"button{padding:9px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.1);color:#fff;font-weight:600;cursor:pointer}"
+".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}"
+"button{padding:8px 13px;border-radius:11px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.1);color:#fff;font-weight:600;cursor:pointer}"
 "button.on{background:#e8b840;color:#111;border-color:#f2d06b}button.acc{background:#52b8ff;color:#08101c;border:0}"
 ".tile{padding:14px;border-radius:16px;background:rgba(0,0,0,.28);border:1px solid rgba(255,255,255,.12)}"
+"input,textarea{padding:8px 10px;border-radius:10px;border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.35);color:#fff;width:100%}"
 ".muted{color:#9eb3d6;font-size:13px}a{color:#7cc8ff}"
 "</style></head><body><div class=wrap>"
 "<div class=glass><div class=row style='justify-content:space-between'><div><h1>WallFish Native Console</h1><div id=meta class=muted>Loading...</div></div>"
 "<div class=row><button onclick=\"act('/api/mode',{mode:'art'})\">Art</button><button onclick=\"act('/api/mode',{mode:'dashboard'})\">Controls</button><button onclick=\"act('/api/night',{})\">Night</button><a href=/onboard>Wi-Fi Setup</a></div></div></div>"
-"<div class=glass><h2>Devices</h2><div id=devs class=grid></div></div>"
+"<div class=glass><h2>Devices &amp; Timers</h2><div id=devs class=grid></div></div>"
+"<div class=glass><h2>Routines &amp; Panel</h2><div class=row>"
+"<button onclick=\"act('/api/routine/run',{id:'good_night'})\">Good Night</button>"
+"<button onclick=\"act('/api/routine/run',{id:'morning'})\">Morning</button>"
+"<button onclick=\"act('/api/routine/run',{id:'all_lights_on'})\">All Lights On</button>"
+"<button onclick=\"act('/api/routine/run',{id:'all_lights_off'})\">All Lights Off</button>"
+"<button class=acc onclick=\"act('/api/art/top-up',{})\">Top-up Online Art</button>"
+"<button onclick=\"act('/api/remote/device/wake',{})\">Wake Panel (WoL)</button>"
+"</div></div>"
+"<div class=glass id=sfcard style='display:none'><h2>Showflow Tracking</h2><div id=sf class=muted>Loading...</div></div>"
+"<div class=glass><h2>Notes</h2><div class=row style='margin-bottom:8px'><input id=nt placeholder='Note title' style='flex:1'><input id=nb placeholder='Note body' style='flex:2'><button class=acc onclick=\"saveNote()\">Save</button></div><div id=notes class=muted></div></div>"
 "<div class=glass><h2>Weather &amp; Updates</h2><div id=wx class=muted></div>"
 "<div class=row style='margin-top:12px'><button class=acc onclick=\"act('/api/remote/shell-update/check',{})\">Check Panel Update</button>"
 "<button onclick=\"act('/api/remote/shell-update/apply',{})\">Apply Panel Update</button>"
 "<button onclick=\"act('/api/update/check',{})\">Check Portal Update</button></div><div id=upd class=muted style='margin-top:8px'></div></div>"
 "</div><script>"
 "async function act(p,b){await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});load();}"
+"async function saveNote(){const t=document.getElementById('nt').value,b=document.getElementById('nb').value;if(!t&&!b)return;await act('/api/notes',{title:t,body:b});document.getElementById('nt').value='';document.getElementById('nb').value='';}"
 "async function load(){const s=await(await fetch('/api/state')).json();"
-"document.getElementById('meta').textContent=`v${s.version} (${s.runtime}) · mode=${s.mode} · slot=${s.slot} · app=${s.app_version} · mqtt=${s.mqtt_connected?'on':'off'}`;"
+"document.getElementById('meta').textContent=`v${s.version} (${s.runtime}) · mode=${s.mode} · slot=${s.slot} · mqtt=${s.mqtt_connected?'on':'off'} · art=${s.art_reservoir?.total||0}`;"
 "document.getElementById('wx').textContent=s.weather?`${s.weather.place}: ${s.weather.temp_c}°C ${s.weather.label} (${s.weather.min_c}°/${s.weather.max_c}°)`:'Weather loading...';"
 "document.getElementById('upd').textContent=`Panel: ${s.shell_update.shell_version||'native'} · Latest: ${s.update.latest.version}`;"
 "const el=document.getElementById('devs');el.innerHTML='';"
-"(s.devices||[]).forEach(d=>{const c=document.createElement('div');c.className='tile';"
-"c.innerHTML=`<div style='font-weight:700'>${d.name}</div><div class=muted>${d.type} · ${d.on?'ON':'OFF'}${d.type==='lifx'?' · '+d.brightness_pct+'% '+d.kelvin+'K':''}${d.type==='wfrac'?' · '+d.value+'°C ('+d.mode+')':''}</div>"
-"<div class=row style='margin-top:10px'><button class='${d.on?'on':''}' onclick=\"act('/api/light',{id:'${d.id}',on:${!d.on}})\">${d.on?'Turn Off':'Turn On'}</button></div>`;el.appendChild(c);});}"
+"(s.devices||[]).forEach(d=>{const c=document.createElement('div');c.className='tile';const tm=s.device_timers?.[d.id];"
+"c.innerHTML=`<div style='font-weight:700'>${d.name}</div><div class=muted>${d.type} · ${d.on?'ON':'OFF'}${d.type==='lifx'?' · '+d.brightness_pct+'% '+d.kelvin+'K':''}${d.type==='wfrac'?' · '+d.value+'°C ('+d.mode+')':''}${tm?' · timer active':''}</div>"
+"<div class=row style='margin-top:10px'><button class='${d.on?'on':''}' onclick=\"act('/api/light',{id:'${d.id}',on:${!d.on}})\">${d.on?'Off':'On'}</button>"
+"<button onclick=\"act('/api/device-timer',{id:'${d.id}',minutes:30,on:false})\">Off 30m</button></div>`;el.appendChild(c);});"
+"const ns=await(await fetch('/api/notes')).json();"
+"document.getElementById('notes').innerHTML=(ns||[]).map(n=>`<div style='margin:4px 0'><b>${n.title}</b>: ${n.body} <a href='#' onclick=\"act('/api/notes/delete',{id:'${n.id}'});return false\">[x]</a></div>`).join('')||'No notes yet.';"
+"if(s.showflow_configured){document.getElementById('sfcard').style.display='';const sf=await(await fetch('/api/showflow')).json();"
+"const cal=(sf.calendar?.items||[]).slice(0,5).map(e=>`${e.showTitle||e.seriesTitle||'?'} S${e.season||'?'}E${e.episode||'?'}`).join(' · ');"
+"const gr=(sf.grabs?.items||[]).slice(0,5).map(g=>`${g.showTitle||'?'} (${g.status||''})`).join(' · ');"
+"document.getElementById('sf').textContent=`Calendar: ${cal||'none'} | Grabs: ${gr||'none'}`;}}"
 "load();const es=new EventSource('/api/events');es.addEventListener('state',()=>load());"
 "</script></body></html>";
 
@@ -1385,6 +1491,164 @@ static void *client_thread(void *arg) {
         send_json(fd, 200, "{\"ok\":true}");
     } else if (strcmp(method, "POST") == 0 && strcmp(raw_path, "/api/voice/chat") == 0) {
         handle_voice_chat(s, fd, body);
+    } else if (strcmp(method, "GET") == 0 && strcmp(raw_path, "/api/showflow") == 0) {
+        pthread_mutex_lock(&s->mu);
+        char *j = wf_ext_build_showflow_json(&s->ext);
+        pthread_mutex_unlock(&s->mu);
+        if (j) { send_json(fd, 200, j); free(j); } else send_json(fd, 500, "{\"configured\":false}");
+    } else if (strcmp(method, "GET") == 0 && strcmp(raw_path, "/api/notes") == 0) {
+        pthread_mutex_lock(&s->mu);
+        char *j = wf_ext_build_notes_json(&s->ext);
+        pthread_mutex_unlock(&s->mu);
+        if (j) { send_json(fd, 200, j); free(j); } else send_json(fd, 200, "[]");
+    } else if (strcmp(method, "POST") == 0 && strcmp(raw_path, "/api/notes") == 0) {
+        char id[48] = {0}, title[128] = {0}, nb[2048] = {0};
+        wf_json_get_str(body, "id", id, sizeof(id));
+        wf_json_get_str(body, "title", title, sizeof(title));
+        wf_json_get_str(body, "body", nb, sizeof(nb));
+        pthread_mutex_lock(&s->mu);
+        wf_ext_upsert_note(&s->ext, id, title, nb);
+        s->state_ver++;
+        pthread_mutex_unlock(&s->mu);
+        sse_broadcast(s, "notes");
+        send_json(fd, 200, "{\"ok\":true}");
+    } else if (strcmp(method, "POST") == 0 && strcmp(raw_path, "/api/notes/delete") == 0) {
+        char id[48] = {0};
+        wf_json_get_str(body, "id", id, sizeof(id));
+        pthread_mutex_lock(&s->mu);
+        wf_ext_delete_note(&s->ext, id);
+        s->state_ver++;
+        pthread_mutex_unlock(&s->mu);
+        sse_broadcast(s, "notes");
+        send_json(fd, 200, "{\"ok\":true}");
+    } else if (strcmp(method, "POST") == 0 && strcmp(raw_path, "/api/device-timer") == 0) {
+        char id[48] = {0}; bool clr = false, on = false; double mins = 0, secs = 0, at = 0;
+        wf_json_get_str(body, "id", id, sizeof(id));
+        wf_json_get_bool(body, "clear", &clr);
+        wf_json_get_bool(body, "on", &on);
+        pthread_mutex_lock(&s->mu);
+        if (clr) {
+            wf_ext_clear_timer(&s->ext, id);
+            s->state_ver++;
+            pthread_mutex_unlock(&s->mu);
+            sse_broadcast(s, "timer");
+            send_json(fd, 200, "{\"ok\":true,\"timer\":null}");
+        } else {
+            int64_t now_ms = (int64_t)time(NULL) * 1000LL;
+            int64_t at_ms = 0;
+            if (wf_json_get_num(body, "at", &at)) at_ms = (int64_t)at;
+            else if (wf_json_get_num(body, "seconds", &secs)) at_ms = now_ms + (int64_t)(secs * 1000.0);
+            else if (wf_json_get_num(body, "minutes", &mins)) at_ms = now_ms + (int64_t)(mins * 60000.0);
+            if (at_ms <= now_ms || at_ms - now_ms > 24LL * 3600LL * 1000LL) {
+                pthread_mutex_unlock(&s->mu);
+                send_json(fd, 400, "{\"ok\":false,\"error\":\"timer must be 1s..24h\"}");
+            } else {
+                wf_ext_set_timer(&s->ext, id, at_ms, on);
+                s->state_ver++;
+                log_event_locked(s, "Device timer scheduled");
+                pthread_mutex_unlock(&s->mu);
+                sse_broadcast(s, "timer");
+                send_json(fd, 200, "{\"ok\":true}");
+            }
+        }
+    } else if (strcmp(method, "POST") == 0 && strcmp(raw_path, "/api/routine/run") == 0) {
+        char id[48] = {0};
+        wf_json_get_str(body, "id", id, sizeof(id));
+        if (strcmp(id, "good_night") == 0 || strcmp(id, "all_lights_off") == 0) {
+            for (int i = 0; i < s->device_count; i++)
+                if (strcmp(s->devices[i].type, "lifx") == 0) actuate_device_power(s, i, false);
+            if (strcmp(id, "good_night") == 0) {
+                pthread_mutex_lock(&s->mu);
+                s->night_override = true; snprintf(s->mode, sizeof(s->mode), "off"); s->state_ver++;
+                save_state_locked(s);
+                pthread_mutex_unlock(&s->mu);
+                wf_mqtt_publish("wallportal/mode", "off", true);
+            }
+            sse_broadcast(s, "routine");
+            send_json(fd, 200, "{\"ok\":true}");
+        } else if (strcmp(id, "morning") == 0 || strcmp(id, "all_lights_on") == 0) {
+            for (int i = 0; i < s->device_count; i++)
+                if (strcmp(s->devices[i].type, "lifx") == 0) actuate_device_power(s, i, true);
+            if (strcmp(id, "morning") == 0) {
+                pthread_mutex_lock(&s->mu);
+                s->night_override = false; snprintf(s->mode, sizeof(s->mode), "art"); s->state_ver++;
+                save_state_locked(s);
+                pthread_mutex_unlock(&s->mu);
+                wf_mqtt_publish("wallportal/mode", "art", true);
+            }
+            sse_broadcast(s, "routine");
+            send_json(fd, 200, "{\"ok\":true}");
+        } else send_json(fd, 404, "{\"ok\":false,\"error\":\"unknown routine\"}");
+    } else if (strcmp(method, "GET") == 0 && strcmp(raw_path, "/api/auth/status") == 0) {
+        pthread_mutex_lock(&s->mu);
+        bool req = wf_ext_auth_required(&s->ext);
+        bool authed = wf_ext_check_cookie(&s->ext, buf);
+        pthread_mutex_unlock(&s->mu);
+        char out[128];
+        snprintf(out, sizeof(out), "{\"required\":%s,\"authenticated\":%s}", req ? "true" : "false", authed ? "true" : "false");
+        send_json(fd, 200, out);
+    } else if (strcmp(method, "POST") == 0 && strcmp(raw_path, "/api/auth/login") == 0) {
+        char pw[128] = {0}, tok[72] = {0};
+        wf_json_get_str(body, "password", pw, sizeof(pw));
+        pthread_mutex_lock(&s->mu);
+        bool ok = wf_ext_login(&s->ext, pw, tok);
+        pthread_mutex_unlock(&s->mu);
+        if (!ok) {
+            send_json(fd, 401, "{\"ok\":false,\"error\":\"wrong password\"}");
+        } else {
+            char resp[512];
+            int n2 = snprintf(resp, sizeof(resp),
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n"
+                "Set-Cookie: wall_remote=%s; HttpOnly; Path=/; Max-Age=2592000; SameSite=Lax\r\n"
+                "Content-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}", tok);
+            send_all(fd, resp, (size_t)n2);
+        }
+    } else if (strcmp(method, "POST") == 0 && strcmp(raw_path, "/api/auth/logout") == 0) {
+        pthread_mutex_lock(&s->mu);
+        wf_ext_logout(&s->ext, buf);
+        pthread_mutex_unlock(&s->mu);
+        const char *resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                           "Set-Cookie: wall_remote=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax\r\n"
+                           "Content-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}";
+        send_all(fd, resp, strlen(resp));
+    } else if (strcmp(method, "POST") == 0 && strcmp(raw_path, "/api/display/info") == 0) {
+        pthread_mutex_lock(&s->mu);
+        wf_json_get_str(body, "wol_mac", s->ext.panel_mac, sizeof(s->ext.panel_mac));
+        wf_json_get_str(body, "panel_ip", s->ext.panel_ip, sizeof(s->ext.panel_ip));
+        pthread_mutex_unlock(&s->mu);
+        send_json(fd, 200, "{\"ok\":true}");
+    } else if (strcmp(method, "POST") == 0 && strcmp(raw_path, "/api/remote/device/wake") == 0) {
+        char mac[32] = {0}, ip[64] = {0}; double pt = 9;
+        wf_json_get_str(body, "mac", mac, sizeof(mac));
+        wf_json_get_str(body, "ip", ip, sizeof(ip));
+        wf_json_get_num(body, "port", &pt);
+        pthread_mutex_lock(&s->mu);
+        if (!mac[0]) snprintf(mac, sizeof(mac), "%s", s->ext.panel_mac);
+        if (!ip[0]) snprintf(ip, sizeof(ip), "%s", s->ext.panel_ip);
+        pthread_mutex_unlock(&s->mu);
+        int sent = wf_ext_send_wol(mac, ip, (int)pt);
+        char out[128]; snprintf(out, sizeof(out), "{\"ok\":%s,\"sent\":%d}", sent > 0 ? "true" : "false", sent);
+        send_json(fd, 200, out);
+    } else if (strcmp(method, "GET") == 0 && strcmp(raw_path, "/api/chat/telegram") == 0) {
+        char *j = wf_ext_fetch_telegram(&s->ext); send_json(fd, 200, j); free(j);
+    } else if (strcmp(method, "POST") == 0 && strcmp(raw_path, "/api/chat/telegram") == 0) {
+        char txt[2048] = {0}, err[64] = {0}; wf_json_get_str(body, "text", txt, sizeof(txt));
+        bool ok = wf_ext_send_telegram(&s->ext, txt, err, sizeof(err));
+        char out[192]; snprintf(out, sizeof(out), "{\"ok\":%s,\"error\":\"%s\"}", ok ? "true" : "false", err);
+        send_json(fd, 200, out);
+    } else if (strcmp(method, "GET") == 0 && strcmp(raw_path, "/api/chat/discord") == 0) {
+        char *j = wf_ext_fetch_discord(&s->ext); send_json(fd, 200, j); free(j);
+    } else if (strcmp(method, "POST") == 0 && strcmp(raw_path, "/api/chat/discord") == 0) {
+        char txt[2048] = {0}, err[64] = {0}; wf_json_get_str(body, "text", txt, sizeof(txt));
+        bool ok = wf_ext_send_discord(&s->ext, txt, err, sizeof(err));
+        char out[192]; snprintf(out, sizeof(out), "{\"ok\":%s,\"error\":\"%s\"}", ok ? "true" : "false", err);
+        send_json(fd, 200, out);
+    } else if (strcmp(method, "POST") == 0 && strcmp(raw_path, "/api/art/top-up") == 0) {
+        int added = wf_ext_fetch_online_art(add_art_cb, s);
+        char out[128]; snprintf(out, sizeof(out), "{\"ok\":true,\"added\":%d,\"total\":%d}", added, s->art_count);
+        send_json(fd, 200, out);
+    } else if (strcmp(method, "POST") == 0 && (strcmp(raw_path, "/api/art/seen") == 0 || strcmp(raw_path, "/api/art/history/reset") == 0)) {
+        send_json(fd, 200, "{\"ok\":true}");
     } else if (strcmp(method, "POST") == 0 && strcmp(raw_path, "/api/wifi/configure") == 0) {
         char ssid[128] = {0}, psk[128] = {0}, country[8] = "AU";
         bool ok = (form_get(body, "ssid", ssid, sizeof(ssid)) && form_get(body, "psk", psk, sizeof(psk))) ||
@@ -1471,6 +1735,7 @@ uint64_t wf_srv_start(int32_t default_port) {
 
     mkdir("/data/config", 0755);
     mkdir(s->cache_dir, 0755);
+    wf_ext_init(&s->ext, s->state_file);
     parse_portal_config(s);
     load_state_file(s);
     init_art_reservoir(s);

@@ -6,7 +6,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define WF_PANEL_VERSION "0.3.0"
+#define WF_PANEL_VERSION "0.3.1"
 #define PANEL_MAX_DEVICES 16
 #define PANEL_MAX_SCENES 8
 #define PANEL_MAX_NEWS 12

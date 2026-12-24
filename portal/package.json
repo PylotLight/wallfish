@@ -1,6 +1,6 @@
 {
   "name": "wall-portal-server",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "runtime": "blood-0.0.21",
   "description": "WallFish Native Blood 0.0.21 portal server & frosted-glass panel app."
