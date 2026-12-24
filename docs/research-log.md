@@ -738,3 +738,54 @@ Radxa ZERO 3W under Buildroot Linux `6.18.70` / Mesa `26.2.8` / Cage:
   cold reboot with `-57 dBm` Wi-Fi (`192.168.1.77`) and clean SSH.
 - **Final image:** `sdcard.img` (`716M`,
   `sha256: 0354b79d75d4eea6c5225ee0c74a3af4baec548aef62da9fb469fdacb49da8b2`).
+
+### Blood v0.0.21, 1080p frosted-glass benchmark, credential removal, A/B OS & native server (2026-12-24)
+
+- **Blood toolchain upgraded `v0.0.19` → `v0.0.21`** (`#584b0f4c`, 1,179 commits
+  ahead; hardened compiler, ownership checker, `bsqlite`, `pkg/http`). Checked
+  `pkg/ui/linux/wgpu_linux.c` & `wayland_linux.c`: still Vulkan-only (`wgpu`) and
+  no `wl_touch`, so our direct `wayland-egl` + `EGL 1.5` + `OpenGL ES 3.1` +
+  `wl_touch` path remains right for RK3566/Mali-G52.
+- **1080p frosted-glass overlay benchmark on real Mali-G52 r1 MC1 (Panfrost,
+  Mesa `26.2.8`):**
+  - Built updated `wallfish-kiosk` (`75 KB`, Blood `0.0.21`) with full-screen
+    1080p artwork backdrop, cached 1/4-res (`480×270`) Dual-Kawase blur FBOs,
+    3 SDF frosted-glass overlays, and `wl_seat`/`wl_touch` multitouch.
+  - Measured live on the Radxa ZERO 3W:
+    - `1280×720` cached blur (vsync): **90 frames in 1442 ms (62.4 FPS)**.
+    - `1920×1080` full-screen single-pass composite with cached blur:
+      **120 frames in 2708 ms (44.3 FPS, 22.6 ms/frame)** — shows Mali-G52 MC1
+      1080p fill-rate ceiling when shading all 2.07M pixels through a multi-SDF
+      uber-shader + headless compositor copy.
+    - `1920×1080` re-rendering art + 3 Dual-Kawase passes every frame:
+      **120 frames in 4600 ms (26.1 FPS, 38.3 ms/frame)**.
+  - Architectural takeaway for 1080p60 frosted-glass overlays: cache the 1/4-res
+    blurred backdrop once per artwork change, draw each glass sheet as a tight
+    bounding quad (not a full-screen uber-shader), and render damage-driven
+    (0 FPS when idle, 60 FPS during sheet transitions).
+- **Credentials scrubbed from Git & OS images + first-boot onboarding:**
+  - Deleted plaintext `wpa_supplicant.conf` and `authorized_keys` from
+    `bloodos/buildroot` and squashed local buildroot commits atop upstream
+    `2026.11` (`fdd5941e`) so zero credentials remain in Git history.
+  - Added `S15data` (mounts `/boot` & `/data` by GPT `PARTUUID` after `S10udevd`,
+    auto-grows `/data`, runs one-time `/boot/provision/` import+delete, migrates
+    legacy creds on upgrade, persists SSH host keys in `/data/ssh/host_keys/`).
+  - Updated `S45network` to read `/data/wifi/wpa_supplicant.conf` and enter
+    onboarding mode (`/run/wallfish-onboarding`) if absent.
+- **Safe A/B OS + atomic app updates:**
+  - Switched `genimage.cfg` to 4 GPT partitions (`boot` 64M FAT32 `WALLFISHBT`,
+    `rootfs_a` 700M, `rootfs_b` 700M, `data` 128M auto-grow) — FAT32 `/boot`
+    also lets Mac/Windows drop offline `/boot/provision/` files directly.
+  - Added `wallfish-os-update` (writes strictly to inactive A/B slot resolved via
+    `/dev/disk/by-partuuid/`, verifies readback SHA256 + `e2fsck -fn`, stages
+    kernel/DTB in `/boot/slot-{a,b}/`, atomically flips `/boot/extlinux/extlinux.conf`;
+    verified safe refusal on single-partition SD).
+  - Added `wallfish-app-update` (installs into `/data/app/releases/<ver>`,
+    atomically flips `/data/app/current`, restarts `S90kiosk`, checks health for
+    6s with automatic rollback; verified live on-board with `0.1.0-blood21`).
+- **Native Blood `v0.0.21` portal + onboarding server (`bloodos/server/`, `102 KB`):**
+  - Deployed `S80wallfish-server` on `:8099`, verified live (`GET /api/health`,
+    `GET /api/state`, `GET /api/system`, `POST /api/touch`, `POST /api/night`,
+    `POST /api/mode`, `GET /onboard`, state persisted to
+    `/data/config/portal-state.json`). First foundation replacing the Bun/Electron
+    shell/server stack.
