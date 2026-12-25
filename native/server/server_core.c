@@ -23,7 +23,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define WF_VERSION "0.3.1"
+#define WF_VERSION "0.3.3"
 #define MAX_DEVICES 24
 #define MAX_SCENES 12
 #define MAX_NEWS 20
