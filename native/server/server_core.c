@@ -23,7 +23,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define WF_VERSION "0.3.3"
+#define WF_VERSION "0.3.4"
 #define MAX_DEVICES 24
 #define MAX_SCENES 12
 #define MAX_NEWS 20
@@ -736,10 +736,14 @@ static void poll_devices(Server *s) {
     }
 }
 
+static void actuate_device_power(Server *s, int idx, bool on);
+
 static void on_mqtt_msg(const char *topic, const char *payload) {
     Server *s = g_srv;
     if (!s) return;
     bool lifx_hit = false;
+    int cmd_idx = -1;
+    bool cmd_on = false;
     pthread_mutex_lock(&s->mu);
     if (strcmp(topic, s->presence_topic) == 0) {
         bool p = (strcasecmp(payload, "PRESENT") == 0 || strcmp(payload, "1") == 0 || strcasecmp(payload, "true") == 0);
@@ -755,21 +759,36 @@ static void on_mqtt_msg(const char *topic, const char *payload) {
         s->has_living_temp = true;
         s->state_ver++;
     } else {
+        /* LIFX command topics: external clients (glowfish, kiosk, home
+           assistant) publish payload_on/off here — old TS portal's contract.
+           Dispatched via actuate_device_power after unlock (it takes s->mu). */
         for (int i = 0; i < s->device_count; i++) {
             Device *d = &s->devices[i];
-            if (d->state_topic[0] && strcmp(topic, d->state_topic) == 0) {
-                if (strcmp(d->type, "climate") == 0) d->value = strtod(payload, NULL);
-                else {
-                    d->on = (strcasecmp(payload, d->payload_on) == 0 || strcmp(payload, "1") == 0);
-                    if (strcmp(d->type, "lifx") == 0) lifx_hit = true;
+            if (strcmp(d->type, "lifx") == 0 && d->command_topic[0] &&
+                strcmp(topic, d->command_topic) == 0) {
+                cmd_idx = i;
+                cmd_on = (strcasecmp(payload, d->payload_on) == 0 || strcmp(payload, "1") == 0);
+                break;
+            }
+        }
+        if (cmd_idx < 0) {
+            for (int i = 0; i < s->device_count; i++) {
+                Device *d = &s->devices[i];
+                if (d->state_topic[0] && strcmp(topic, d->state_topic) == 0) {
+                    if (strcmp(d->type, "climate") == 0) d->value = strtod(payload, NULL);
+                    else {
+                        d->on = (strcasecmp(payload, d->payload_on) == 0 || strcmp(payload, "1") == 0);
+                        if (strcmp(d->type, "lifx") == 0) lifx_hit = true;
+                    }
+                    s->state_ver++;
                 }
-                s->state_ver++;
             }
         }
     }
     pthread_mutex_unlock(&s->mu);
     sse_broadcast(s, "mqtt");
-    if (lifx_hit) publish_lifx_states(s);
+    if (cmd_idx >= 0) actuate_device_power(s, cmd_idx, cmd_on);
+    else if (lifx_hit) publish_lifx_states(s);
 }
 
 static void check_updates_now(Server *s) {
@@ -1828,6 +1847,10 @@ uint64_t wf_srv_start(int32_t default_port) {
         wf_mqtt_subscribe("kiosk/sim/living_temp");
         for (int i = 0; i < s->device_count; i++) {
             if (s->devices[i].state_topic[0]) wf_mqtt_subscribe(s->devices[i].state_topic);
+            /* LIFX command topics: glowfish/kiosk publish ON/OFF here
+               (old TS portal's contract — dispatch in on_mqtt_msg). */
+            if (strcmp(s->devices[i].type, "lifx") == 0 && s->devices[i].command_topic[0])
+                wf_mqtt_subscribe(s->devices[i].command_topic);
         }
     }
 
