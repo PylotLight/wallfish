@@ -407,7 +407,10 @@ bool wf_mqtt_connected(void) { return g_mqtt_ok; }
 bool wf_mqtt_publish(const char *topic, const char *payload, bool retain) {
     if (!topic || !payload) return false;
     pthread_mutex_lock(&g_mqtt_mu);
-    if (g_mqtt_fd < 0 || !g_mqtt_ok) { pthread_mutex_unlock(&g_mqtt_mu); return false; }
+    if (g_mqtt_fd < 0 || !g_mqtt_ok) {
+        pthread_mutex_unlock(&g_mqtt_mu);
+        return false;
+    }
     size_t tlen = strlen(topic), plen = strlen(payload);
     size_t rem = 2 + tlen + plen;
     uint8_t *pkt = malloc(rem + 8);
@@ -447,9 +450,13 @@ static void *mqtt_thread(void *arg) {
         }
         freeaddrinfo(res);
         if (fd < 0) { sleep(5); continue; }
+        fprintf(stderr, "[wf-mqtt] connected fd=%d\n", fd);
 
-        /* Send CONNECT (MQTT 3.1.1, clean session, keepalive 30s) */
-        const char *cid = "wallfish-native";
+        /* Send CONNECT (MQTT 3.1.1, clean session, keepalive 30s). Unique
+           client id per process: mosquitto drops the older connection when
+           two clients share an id, so a fixed id churns between instances. */
+        char cid[32];
+        snprintf(cid, sizeof(cid), "wallfish-native-%d", (int)getpid());
         size_t clen = strlen(cid);
         uint8_t conn[64];
         size_t p = 0;
@@ -465,8 +472,11 @@ static void *mqtt_thread(void *arg) {
 
         uint8_t ack[4];
         if (recv(fd, ack, 4, MSG_WAITALL) != 4 || ack[0] != 0x20 || ack[3] != 0) {
+            fprintf(stderr, "[wf-mqtt] connack bad (%d bytes, %02x %02x %02x %02x)\n",
+                    4, ack[0], ack[1], ack[2], ack[3]);
             close(fd); sleep(5); continue;
         }
+        fprintf(stderr, "[wf-mqtt] connack ok\n");
 
         pthread_mutex_lock(&g_mqtt_mu);
         g_mqtt_fd = fd;
@@ -478,7 +488,7 @@ static void *mqtt_thread(void *arg) {
         for (;;) {
             uint8_t h = 0;
             ssize_t n = recv(fd, &h, 1, 0);
-            if (n == 0) break;
+            if (n == 0) { fprintf(stderr, "[wf-mqtt] drop: peer closed fd=%d\n", fd); break; }
             if (n < 0) {
                 if (errno == EAGAIN || errno == EWOULDBLOCK) {
                     if (time(NULL) - last_ping >= 20) {
@@ -491,6 +501,7 @@ static void *mqtt_thread(void *arg) {
                     }
                     continue;
                 }
+                fprintf(stderr, "[wf-mqtt] drop: recv err fd=%d errno=%d\n", fd, errno);
                 break;
             }
             /* Decode remaining length */

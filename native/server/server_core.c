@@ -48,6 +48,8 @@ typedef struct {
     bool reachable;
     int brightness_pct;
     int kelvin;
+    int hue;            /* LIFX colour state, from the poll (retained light JSON) */
+    int saturation_pct;
     double value;       /* thermostat / AC preset */
     double indoor_temp;
     char ac_mode[16];
@@ -128,6 +130,8 @@ typedef struct {
     int scene_count;
     double living_temp;
     bool has_living_temp;
+    bool lights_published;  /* retained wallportal/light/<id> topics have been published at least once */
+    bool mqtt_was_up;       /* previous tick's broker connection, for re-publish edges */
 
     /* Weather, News, Art */
     Weather weather;
@@ -623,6 +627,45 @@ static void add_art_cb(void *ctx, const char *url, const char *label, const char
     pthread_mutex_unlock(&s->mu);
 }
 
+/* Retained per-light JSON for external clients (glowfish menu-bar app +
+   widget): one topic per LIFX device, self-describing (command topic +
+   payloads) so clients can control lights without reading portal.json.
+   Mirrors the old TS portal's publishAllState contract: published once at
+   startup (so clients discover lights even while unreachable) and on every
+   LIFX state change or ack'd command. Returns true when every retained
+   message went out (no LIFX devices counts as success); callers retry while
+   false, e.g. while the broker is still connecting. */
+static bool publish_lifx_states(Server *s) {
+    Device snap[MAX_DEVICES];
+    int n;
+    pthread_mutex_lock(&s->mu);
+    n = s->device_count;
+    memcpy(snap, s->devices, sizeof(Device) * (size_t)n);
+    pthread_mutex_unlock(&s->mu);
+    bool all_ok = true;
+    for (int i = 0; i < n; i++) {
+        if (strcmp(snap[i].type, "lifx") != 0) continue;
+        char topic[192];
+        snprintf(topic, sizeof(topic), "wallportal/light/%s", snap[i].id);
+        char name_esc[160];
+        wf_json_escape(snap[i].name, name_esc, sizeof(name_esc));
+        char body[768];
+        int len = snprintf(body, sizeof(body),
+            "{\"id\":\"%s\",\"name\":\"%s\",\"type\":\"%s\",\"on\":%s,"
+            "\"brightness_pct\":%d,\"kelvin\":%d,\"hue\":%d,\"saturation_pct\":%d,"
+            "\"available\":%s,\"command_topic\":\"%s\",\"payload_on\":\"%s\",\"payload_off\":\"%s\"}",
+            snap[i].id, name_esc, snap[i].type, snap[i].on ? "true" : "false",
+            snap[i].brightness_pct, snap[i].kelvin, snap[i].hue, snap[i].saturation_pct,
+            snap[i].reachable ? "true" : "false",
+            snap[i].command_topic,
+            snap[i].payload_on[0] ? snap[i].payload_on : "ON",
+            snap[i].payload_off[0] ? snap[i].payload_off : "OFF");
+        if (len < 0 || (size_t)len >= sizeof(body)) { all_ok = false; continue; }
+        if (!wf_mqtt_publish(topic, body, true)) all_ok = false;
+    }
+    return all_ok;
+}
+
 static void poll_devices(Server *s) {
     if (s->ext.demo_mode) return;
     int n = 0;
@@ -633,6 +676,7 @@ static void poll_devices(Server *s) {
     pthread_mutex_unlock(&s->mu);
 
     bool changed = false;
+    bool lifx_changed = false;
     for (int i = 0; i < n; i++) {
         if (strcmp(snap[i].type, "lifx") == 0 && snap[i].ip[0]) {
             WfLifxState ls = {0};
@@ -640,12 +684,26 @@ static void poll_devices(Server *s) {
                 pthread_mutex_lock(&s->mu);
                 Device *d = &s->devices[i];
                 if (d->on != ls.on || d->brightness_pct != ls.brightness_pct ||
-                    d->kelvin != ls.kelvin || !d->reachable) changed = true;
+                    d->kelvin != ls.kelvin || d->hue != ls.hue ||
+                    d->saturation_pct != ls.sat || !d->reachable) {
+                    changed = true;
+                    lifx_changed = true;
+                }
                 d->reachable = true;
                 d->on = ls.on;
                 d->brightness_pct = ls.brightness_pct;
                 d->kelvin = ls.kelvin;
+                d->hue = ls.hue;
+                d->saturation_pct = ls.sat;
                 pthread_mutex_unlock(&s->mu);
+            } else if (snap[i].reachable) {
+                /* Poll failed: only a previously-reachable bulb counts as a
+                   change (old TS portal's lifxPollLoop semantics). */
+                pthread_mutex_lock(&s->mu);
+                s->devices[i].reachable = false;
+                pthread_mutex_unlock(&s->mu);
+                changed = true;
+                lifx_changed = true;
             }
         } else if (strcmp(snap[i].type, "wfrac") == 0 && snap[i].ip[0] && snap[i].aircon_id[0]) {
             WfWfracState ws = {0};
@@ -670,11 +728,18 @@ static void poll_devices(Server *s) {
         pthread_mutex_unlock(&s->mu);
         sse_broadcast(s, "poll");
     }
+    /* Retained light topics: first successful pass publishes unconditionally
+       (client discovery), afterwards only on LIFX changes. Failed publishes
+       (broker still connecting) leave the flag clear so the next poll retries. */
+    if (lifx_changed || !s->lights_published) {
+        if (publish_lifx_states(s)) s->lights_published = true;
+    }
 }
 
 static void on_mqtt_msg(const char *topic, const char *payload) {
     Server *s = g_srv;
     if (!s) return;
+    bool lifx_hit = false;
     pthread_mutex_lock(&s->mu);
     if (strcmp(topic, s->presence_topic) == 0) {
         bool p = (strcasecmp(payload, "PRESENT") == 0 || strcmp(payload, "1") == 0 || strcasecmp(payload, "true") == 0);
@@ -694,13 +759,17 @@ static void on_mqtt_msg(const char *topic, const char *payload) {
             Device *d = &s->devices[i];
             if (d->state_topic[0] && strcmp(topic, d->state_topic) == 0) {
                 if (strcmp(d->type, "climate") == 0) d->value = strtod(payload, NULL);
-                else d->on = (strcasecmp(payload, d->payload_on) == 0 || strcmp(payload, "1") == 0);
+                else {
+                    d->on = (strcasecmp(payload, d->payload_on) == 0 || strcmp(payload, "1") == 0);
+                    if (strcmp(d->type, "lifx") == 0) lifx_hit = true;
+                }
                 s->state_ver++;
             }
         }
     }
     pthread_mutex_unlock(&s->mu);
     sse_broadcast(s, "mqtt");
+    if (lifx_hit) publish_lifx_states(s);
 }
 
 static void check_updates_now(Server *s) {
@@ -739,6 +808,7 @@ static void actuate_device_power(Server *s, int idx, bool on) {
             s->devices[idx].on = on; s->devices[idx].reachable = true; s->state_ver++;
             pthread_mutex_unlock(&s->mu);
             sse_broadcast(s, "timer-lifx");
+            publish_lifx_states(s);
         }
     } else if (strcmp(dev.type, "wfrac") == 0 && dev.ip[0] && dev.aircon_id[0]) {
         WfWfracState ws = {0};
@@ -764,6 +834,16 @@ static void *bg_worker(void *arg) {
         time_t now = time(NULL);
         if (now - last_weather >= 900) { fetch_weather(s); last_weather = now; }
         if (now - last_news >= 1800) { fetch_news(s); last_news = now; }
+        /* Retained light topics before poll_devices: the first poll can race
+           the async broker connect, a broker restart wipes retained messages
+           (mosquitto runs with persistence off), and a slow device poll (dead
+           AC hosts) can block the loop for a minute — publish on the connect
+           edge first so clients discover lights immediately. */
+        bool mqtt_up = wf_mqtt_connected();
+        if (mqtt_up && (!s->lights_published || !s->mqtt_was_up)) {
+            if (publish_lifx_states(s)) s->lights_published = true;
+        }
+        s->mqtt_was_up = mqtt_up;
         if (now - last_poll >= 20) { poll_devices(s); last_poll = now; }
         if (now - last_sf >= 60) { wf_ext_refresh_showflow(&s->ext); last_sf = now; }
         if (now - last_art >= 1800) { wf_ext_fetch_online_art(add_art_cb, s); last_art = now; }
@@ -1338,6 +1418,7 @@ static void *client_thread(void *arg) {
                 log_event_locked(s, on ? "LIFX light ON" : "LIFX light OFF");
                 pthread_mutex_unlock(&s->mu);
                 sse_broadcast(s, "lifx");
+                publish_lifx_states(s);
             }
             send_json(fd, 200, ok ? "{\"ok\":true,\"via\":\"lifx\"}" : "{\"ok\":false,\"via\":\"lifx\"}");
         } else if (strcmp(dev.type, "wfrac") == 0) {
@@ -1378,6 +1459,7 @@ static void *client_thread(void *arg) {
                 s->devices[idx].kelvin = (int)kel; s->state_ver++;
                 pthread_mutex_unlock(&s->mu);
                 sse_broadcast(s, "lifx");
+                publish_lifx_states(s);
             }
             send_json(fd, 200, ok ? "{\"ok\":true}" : "{\"ok\":false}");
         } else send_json(fd, 404, "{\"ok\":false}");
