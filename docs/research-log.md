@@ -891,3 +891,29 @@ readback SHA-256 verification in ~30 s (the old card cloned at 2.4–6.6 MB/s).
 - Mac side: `en9` ("CDC Composite Gadget") now keeps a static
   `10.77.0.1/24` via `networksetup -setmanual`, so USB-C onboarding at
   `http://10.77.0.2:8099/onboard` works without re-configuring each boot.
+
+### The board "doesn't boot properly" elsewhere: u-boot SD-detect + silent Debian (2026-12-26 eve)
+
+- **Symptom:** docked anywhere but this Mac's port the board never associated
+  Wi-Fi (UniFi Offline); connect/disconnect events tracked cable moves
+  exactly. Two re-seats also landed it on eMMC Debian mid-session.
+- **Diagnosis:** u-boot boots the SD's Blood OS *when the microSD is detected
+  at power-on*; when the card isn't seen (marginal contact — docked elsewhere
+  the board dangles by its USB-C cable, straining the receptacle and the SD
+  slot) it falls back to eMMC stock Debian — which had **no Wi-Fi configured
+  at all** (empty `interfaces.d`), so the board came up silent: no Wi-Fi, no
+  portal, no panel. The kernel always saw the card (and the grown 117.8G
+  `p4`) after boot — only u-boot-time detection is flaky. Three consecutive
+  reboots on the Mac's port picked Blood OS 3/3.
+- **Fix:** Debian now carries the same credentials —
+  `/data/wifi/wpa_supplicant.conf` copied into the eMMC root plus an
+  `allow-hotplug wlan0` / `dhcp` / `wpa-conf` stanza in
+  `/etc/network/interfaces.d/wlan0` — so either OS answers at
+  `192.168.1.77` and the fallback is at least reachable.
+- **Still open:** seat/mount the board at the dock to remove cable strain
+  (suspect for both the port dependence and the one-off card drop); re-test
+  the NAS dock now that Debian is networked; optionally install
+  `u-boot-tools` on a Debian landing to inspect `boot_targets`.
+- Console note: the board has no physical UART wired — the "serial console"
+  is the `g_cdc` gadget's CDC-ACM (`ttyGS0` ↔ `/dev/cu.usbmodem*` on the Mac,
+  `/dev/ttyACM0` on a Linux host such as the NAS dock).

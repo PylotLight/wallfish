@@ -181,3 +181,54 @@ Sources: local `bloodos` defconfig/genimage + `docs/blood-appliance.md`,
 `docs/research-log.md` (2026-12-24 Blood OS entries); ComputingForGeeks
 Oct 2026 minimal-k8s-OS benchmark; Umbrel/ZimaOS/CasaOS comparisons;
 OMV 8 plugin docs; k3s resource-profiling docs.
+
+## 8. Appendix (2026-12-26): the other "Blood OS" projects
+
+Not to be confused with our Radxa Linux-plus-Blood-apps image. Five
+independent projects appeared 2026-12-23…25 — within 72 h of Blood
+0.0.19 (2026-12-22) — all x86_64, all single-author, 0–3 stars. Verified
+against READMEs/trees/API on 2026-12-26 (.blood bytes counted from trees):
+
+| Project | Linux? | Scale | Networking | Storage | Isolation | HW |
+|---|---|---|---|---|---|---|
+| **theoparis/blood-os** (dev branch) | No — microkernel bring-up; loads 2 static musl `ET_EXEC` tasks at fixed addrs, PIT preempts between them | 25 files, 10 `.blood` (20 KB), 4 commits; needs **forked compiler** (`theoparis/blood` staging) + Zig | None | None | CR3/task, but RWX segments, shared kernel stack, no `mmap`/`brk`/page-fault handling | QEMU serial only |
+| **jrcichra/blood-os** | No — own BIOS bootloader (no GRUB/UEFI), ring-3 programs | 329 `.blood` (5.5 MB), 78 commits in 3 days; **explicitly AI-orchestrated** (Claude Opus + Qwen agents) | Own TCP/IP + TLS 1.2 client; browser `get https://…` works in QEMU user-net; JS subset off by default | FS persists to a **16 MiB** disk image; refuses non-empty disks | Handle generations, shell grants, `NEVER_WRITE` kernel files | QEMU only, stated "not on real hardware"; 128 MiB RAM, 1 CPU, ~4 MiB/program |
+| **rezk2ll/blood-os** | No — boot sector to browser, release zip + web demo | 148 `.blood` (~1 MB), 178 commits | Own stack (`net/stack+wire`), HTTPS via Blood `tls` (TLS 1.3 only, unaudited) | `vein` FS survives power-cut mid-write; IDE disk in QEMU | **Single address space** — "Blood checks bounds and ownership, that is all the isolation there is" | QEMU legacy BIOS, IDE+e1000+AC97; CPU-rendered 60 fps @1280×800 (30–45 @FHD/4 windows) |
+| **Ajinkgupta/bloodos** | No — own kernel (~130 KB claimed), BIOS+UEFI/Limine | 78 `.blood` (279 KB), 7 commits, v0.2.0 | `netd` service (only holder of `net.raw`): DHCP/ARP/IPv4/TCP, `net serve 8080`; **IPv4-only, no UDP/fragments, 24 conns** | Dual-slot checksummed files, random-power-cut crash-tested — but **≤96 files × 128 KiB ≈ 12 MiB**, VirtIO-legacy only | Best of the five: kernel-held capability masks, quotas, per-connection allowlists checked by kernel; init restarts `netd` | QEMU; 1 CPU, 32 procs, no kernel heap, no IOMMU |
+| **zaneenders/blood-os** | **Yes** — Wayland compositor + PAM greeter + Rex terminal + Blood Shell on an existing Linux (glibc≥2.36, GBM/EGL/libinput), integrates via host `nmcli`/`bluetoothctl`/`busctl` | 333 `.blood` (2.4 MB), 10 commits | Tailnet/WireGuard helper; host networking | Host Linux filesystems (not its problem) | Host Linux user/PAM model | Real Linux desktops (native VT/DRM + nested modes) |
+
+Also seen 2026-12-26: `prudhvi-mallavarapu/blood-tv-os` (created today,
+137 KB — media-appliance shell, watch only); `trifon-getsov/blood-os`
+and `qwertystars/bloodos` are empty.
+
+**Common threads that matter for a NAS:**
+
+- **Every bare-metal project hacks around a missing upstream target.**
+  Blood has no supported freestanding/`none` target (anomalyco/blood#3502
+  still open, filed by theoparis): they fork the compiler, emit LLVM IR
+  and strip the hosted runtime (`bloodc.py` rewrites TLS/red-zone/SSE),
+  link Blood as a Linux static lib against a C shim allocator, or emit
+  asm from a host tool. Every Blood release breaks them by design.
+- **Storage is toy-scale everywhere** (12–16 MiB images): no AHCI/NVMe
+  real-hardware drivers, no RAID/parity, no SMART, no hotplug, no
+  snapshots. NAS duty is exactly those things.
+- **No SMB/NFS anywhere**, and nobody should write SMB2/3 from scratch
+  for a home NAS when Samba exists. TCP stacks are IPv4, TLS-1.3-client,
+  unaudited — same caveat as hosted Blood, minus the OS around them.
+- **k3s cannot run on any of them**: Go binaries need the full Linux
+  ABI (`mmap`/`brk`, dynamic loading, cgroups, namespaces) that even
+  theoparis's loader lists as open work. The §3 requirement alone
+  eliminates the bare-metal route.
+- **None target ARM** — so no Raspberry Pi 5 path through these kernels.
+  The Pi-class path is hosted Blood on Linux ARM64, which is what our
+  Radxa image already proves (Cortex-A55; Pi 5's A76 is strictly easier).
+
+**What is worth stealing (Linux route, §3):** Ajinkgupta's `netd`
+capability pattern — one privileged service, kernel/host-checked
+per-request allowlists — validates the `blood-hostd` argv-allowlist
+design; its dual-slot power-cut-tested file saves are the same idea as
+our A/B updates. zaneenders independently validates "Blood app drives
+host Linux tools (`nmcli`, PAM, DRM/KMS)" as the pragmatic shape.
+Everything else: watch theoparis#3502, revisit bare-metal in years, not
+sprints. **Verdict unchanged: no NAS on a bare-metal Blood kernel;
+Blood-on-Linux control plane (§3) stands.**
