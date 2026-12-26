@@ -820,3 +820,74 @@ two native **Blood `0.0.21`** binaries in `wallfish/native/`:
     `scripts/package-server.sh`, `scripts/surface-book-deploy.sh`, and native
     Blood `0.0.21` GitHub Actions CI + Release workflows (`linux-x64` &
     `linux-arm64`).
+
+### v0.3.1–v0.3.4: full cluster parity, single production namespace (2026-12-25/26)
+
+Completed the native Blood replacement of the Bun cluster pod:
+
+- **`v0.3.1`** — ported every remaining `portal/server.ts` feature into
+  `native/server/`: Showflow tracking (calendar + grabs, 60s background
+  refresh), device timers (2s expiry actuating LIFX/WF-RAC/MQTT), routines
+  (`good_night`, `morning`, `all_lights_on/off`), notes, Telegram/Discord
+  chat, remote-console password auth (`HttpOnly` cookie), Wake-on-LAN,
+  multi-provider art reservoir (Wallhaven + Wikimedia + Picsum + local
+  `ART_DIR` + `/api/art/top-up`), and demo mode (`WALL_DEMO=1`).
+- **`v0.3.2`–`v0.3.4`** — MQTT contract fixes against the glowfish companion:
+  unique MQTT client IDs, retained `wallportal/light/<id>` JSON (restoring
+  the TS-portal contract dropped in the native rewrite), and LIFX command
+  topic subscribe/dispatch with ON-OFF parity.
+- **Deploy cleanup (`77c829c`)** — the `wallfish-demo` pod was never even
+  routed (Caddy's `wallfish.myrtlelight.qzz.io` already proxied to the main
+  portal behind VoidAuth), so `deploy/demo/` was deleted and both pods were
+  consolidated into one production **`wallfish`** namespace on `pylot`:
+  `wallfish-server` + `mosquitto` + a `wallfish-state` PVC (migrated
+  `portal-state.json`), Caddy re-pointed at
+  `wallfish-server.wallfish.svc.cluster.local:8080`, and the old `kiosk-test`
+  / `wallfish-demo` namespaces removed. Live: native Blood `v0.3.1` at
+  ~4 MiB RAM / 3m CPU, MQTT connected, LIFX bulbs reachable, Showflow
+  (66 calendar items, 20 grabs), 52-piece art reservoir, Melbourne weather.
+
+### New 128 GB card, final v0.3.4 image, and the /data partition growth (2026-12-26)
+
+Flashed the rebuilt **v0.3.4** image (server `v0.3.2`–`v0.3.4` fixes: retained
+`wallportal/light/<id>` topics, glowfish ON-OFF parity, unique MQTT client IDs)
+onto the new **SanDisk SM128 128 GB** card, retiring the SU16G as the working
+card (it stays as rescue): writes now run at **56–57 MB/s** with full
+readback SHA-256 verification in ~30 s (the old card cloned at 2.4–6.6 MB/s).
+
+- **Board hangs & a dropping card:** Blood OS froze once with the kernel alive
+  but userspace dead (USB gadget still enumerated; serial/ARP/HTTP silent) —
+  recovered with a USB-C power cycle (no remote trigger existed while hung).
+  The new card also dropped off the bus once right after seating; a reseat +
+  60 s stability check settled it. Suspect slot contact rather than the card.
+- **`/data` auto-grow was broken:** `S15data` only ran `resize2fs` *inside*
+  the fixed 128M partition, leaving ~117 GB unused. `S15data` now grows the
+  GPT partition itself before mounting `/data`:
+  - **genimage's GPT header carries a 16-byte `disk_uuid` at offset 56** —
+    exactly like the Linux kernel's own `gpt_header`
+    (`block/partitions/efi.h`) — shifting `partition_entry_lba`/`num`/`size`/
+    `crc` to 72/80/84/88. **parted reads plain-spec offsets and rejects the
+    table** ("Both the primary and backup GPT tables are corrupt"), while the
+    kernel, busybox fdisk and u-boot all accept it.
+  - So the grow is direct table surgery with `busybox crc32`: patch the data
+    entry's `ending_lba` to `disk_sectors - 34`, update `last_usable_lba`,
+    recompute the entry-array CRC and the **92-byte** header CRC, then
+    `partx -u` (BLKRRPART) so the kernel re-reads before `/data` mounts; the
+    existing `resize2fs` step then grows the filesystem. Idempotent, and
+    card-size agnostic.
+- **Two hard-won gotchas:** (1) the header CRC must cover *exactly* 92 bytes —
+  hashing the full 512-byte sector let the zero padding poison it, and both
+  u-boot and the kernel then rejected the table (the board fell through to
+  eMMC Debian); (2) buildroot does **not** rebuild a package on a config
+  change — `util-linux-rebuild` reused the stale configure (still
+  `--disable-all-programs`); `util-linux-dirclean` was needed. Also `partx`
+  needs its own `BR2_PACKAGE_UTIL_LINUX_PARTX=y`; `sfdisk`/`blockdev` ride
+  along with `--enable-all-programs` (`BR2_PACKAGE_UTIL_LINUX_BINARIES`).
+- **Verified on first boot:** `data` 3031040 → 249999326 (**117G**),
+  `/data` df **110.4G** (105.7G free), boot/rootfs_a/rootfs_b untouched,
+  v0.3.4 slot-a healthy, `partx`/`sfdisk`/`blockdev` on the board.
+- Final image: `sdcard.img` 1,686,110,208 bytes,
+  `sha256 59c94feb9aa66ea952efd4652cdd33e2bf53ba0a7139e537e742d2debbc67889`.
+- Mac side: `en9` ("CDC Composite Gadget") now keeps a static
+  `10.77.0.1/24` via `networksetup -setmanual`, so USB-C onboarding at
+  `http://10.77.0.2:8099/onboard` works without re-configuring each boot.
